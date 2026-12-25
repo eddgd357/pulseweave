@@ -1,4 +1,5 @@
-import type { DrumVoiceId, SongProject } from '../types';
+import { expandTrackNotes } from '../arpeggiator';
+import type { DrumVoiceId, SongProject, SongSection } from '../types';
 
 const PPQ = 480;
 const TICKS_PER_STEP = PPQ / 4; // 120 ticks per 1/16 note
@@ -16,6 +17,15 @@ interface MidiEvent {
   tick: number;
   order: number;
   bytes: number[];
+}
+
+interface MidiSectionSpan {
+  section: SongSection;
+  startStep: number;
+  endStep: number;
+  repeats: number;
+  activeSynthSet: ReadonlySet<string>;
+  activeDrumSet: ReadonlySet<DrumVoiceId>;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -87,16 +97,46 @@ function encodeTrackChunk(events: MidiEvent[]): number[] {
 
 /**
  * Exports a SongProject as a Standard MIDI File (SMF Type-1, 480 PPQ).
- * Track 0 contains tempo & time-signature meta events; each synth track gets
- * its own melodic channel (skipping channel 10), and all drums share GM channel 10.
+ * Track 0 contains tempo, time-signature, and (in arrangement mode) section marker meta events;
+ * each synth track gets its own melodic channel (skipping channel 10) with arpeggiator expansion,
+ * and all drums share GM channel 10.
  */
-export function exportProjectToMidi(project: SongProject): Uint8Array {
+export function exportProjectToMidi(
+  project: SongProject,
+  options?: { useArrangement?: boolean },
+): Uint8Array {
   const bpm = clamp(project.bpm, 40, 240);
   const swing = clamp(project.swing, 0, 0.5);
+  const patternLength = Math.max(16, Math.round(project.totalSteps / 16) * 16);
   const microsecondsPerQuarter = Math.round(60_000_000 / bpm);
   const tracks: number[][] = [];
 
-  // Track 0: tempo & metadata
+  const useArrangement = Boolean(
+    options?.useArrangement &&
+      Array.isArray(project.arrangement) &&
+      project.arrangement.length > 0,
+  );
+
+  const sectionSpans: MidiSectionSpan[] = [];
+  if (useArrangement && project.arrangement) {
+    let cursorStep = 0;
+    for (const section of project.arrangement) {
+      const repeats = Math.round(clamp(section.repeats, 1, 4));
+      const startStep = cursorStep;
+      const endStep = startStep + repeats * patternLength;
+      sectionSpans.push({
+        section,
+        startStep,
+        endStep,
+        repeats,
+        activeSynthSet: new Set(section.activeSynthTrackIds),
+        activeDrumSet: new Set(section.activeDrumTrackIds),
+      });
+      cursorStep = endStep;
+    }
+  }
+
+  // Track 0: tempo, metadata, and optional section markers
   const metaEvents: MidiEvent[] = [
     { tick: 0, order: 0, bytes: metaEvent(0x03, asciiBytes(project.name || 'PulseWeave')) },
     { tick: 0, order: 1, bytes: metaEvent(0x58, [0x04, 0x02, 0x18, 0x08]) }, // 4/4
@@ -110,12 +150,22 @@ export function exportProjectToMidi(project: SongProject): Uint8Array {
       ]),
     },
   ];
+  if (useArrangement) {
+    for (const span of sectionSpans) {
+      metaEvents.push({
+        tick: stepToTick(span.startStep, swing),
+        order: 5,
+        bytes: metaEvent(0x06, asciiBytes(span.section.name || span.section.id)),
+      });
+    }
+  }
   tracks.push(encodeTrackChunk(metaEvents));
 
   // Melodic synth tracks
   for (let i = 0; i < project.synthTracks.length; i += 1) {
     const track = project.synthTracks[i];
     const channel = MELODIC_CHANNELS[i % MELODIC_CHANNELS.length];
+    const expandedNotes = expandTrackNotes(track, patternLength);
     const events: MidiEvent[] = [
       { tick: 0, order: 0, bytes: metaEvent(0x03, asciiBytes(track.name || `Synth ${i + 1}`)) },
       {
@@ -130,17 +180,42 @@ export function exportProjectToMidi(project: SongProject): Uint8Array {
       },
     ];
 
-    for (const note of track.notes) {
-      if (note.durationSteps <= 0 || note.startStep < 0) {
-        continue;
-      }
-      const startTick = stepToTick(note.startStep, swing);
-      const endTick = Math.max(startTick + 1, stepToTick(note.startStep + note.durationSteps, swing));
-      const pitch = Math.round(clamp(note.pitch, 0, 127));
-      const velocity = Math.round(clamp(note.velocity, 0.05, 1) * 127);
+    if (useArrangement) {
+      for (const span of sectionSpans) {
+        if (!span.activeSynthSet.has(track.id)) {
+          continue;
+        }
+        for (let loop = 0; loop < span.repeats; loop += 1) {
+          const stepOffset = span.startStep + loop * patternLength;
+          for (const note of expandedNotes) {
+            if (note.durationSteps <= 0 || note.startStep < 0 || note.startStep >= patternLength) {
+              continue;
+            }
+            const absStart = stepOffset + note.startStep;
+            const absEnd = Math.min(span.endStep, absStart + note.durationSteps);
+            const startTick = stepToTick(absStart, swing);
+            const endTick = Math.max(startTick + 1, stepToTick(absEnd, swing));
+            const pitch = Math.round(clamp(note.pitch, 0, 127));
+            const velocity = Math.round(clamp(note.velocity, 0.05, 1) * 127);
 
-      events.push({ tick: startTick, order: 20, bytes: [0x90 | channel, pitch, velocity] });
-      events.push({ tick: endTick, order: 10, bytes: [0x80 | channel, pitch, 0] });
+            events.push({ tick: startTick, order: 20, bytes: [0x90 | channel, pitch, velocity] });
+            events.push({ tick: endTick, order: 10, bytes: [0x80 | channel, pitch, 0] });
+          }
+        }
+      }
+    } else {
+      for (const note of expandedNotes) {
+        if (note.durationSteps <= 0 || note.startStep < 0) {
+          continue;
+        }
+        const startTick = stepToTick(note.startStep, swing);
+        const endTick = Math.max(startTick + 1, stepToTick(note.startStep + note.durationSteps, swing));
+        const pitch = Math.round(clamp(note.pitch, 0, 127));
+        const velocity = Math.round(clamp(note.velocity, 0.05, 1) * 127);
+
+        events.push({ tick: startTick, order: 20, bytes: [0x90 | channel, pitch, velocity] });
+        events.push({ tick: endTick, order: 10, bytes: [0x80 | channel, pitch, 0] });
+      }
     }
 
     tracks.push(encodeTrackChunk(events));
@@ -152,24 +227,63 @@ export function exportProjectToMidi(project: SongProject): Uint8Array {
     { tick: 0, order: 0, bytes: metaEvent(0x03, asciiBytes('Drums')) },
   ];
 
-  for (const drumTrack of project.drumTracks) {
-    const gmNote = GM_DRUM_NOTES[drumTrack.id];
-    if (gmNote === undefined) {
-      continue;
+  if (useArrangement) {
+    for (const span of sectionSpans) {
+      for (let loop = 0; loop < span.repeats; loop += 1) {
+        const stepOffset = span.startStep + loop * patternLength;
+        for (const drumTrack of project.drumTracks) {
+          if (!span.activeDrumSet.has(drumTrack.id)) {
+            continue;
+          }
+          const gmNote = GM_DRUM_NOTES[drumTrack.id];
+          if (gmNote === undefined) {
+            continue;
+          }
+          const count = Math.min(patternLength, drumTrack.steps.length);
+          for (let step = 0; step < count; step += 1) {
+            const s = drumTrack.steps[step];
+            if (!s || !s.active) {
+              continue;
+            }
+            const startTick = stepToTick(stepOffset + step, swing);
+            const endTick = startTick + Math.round(TICKS_PER_STEP * 0.5);
+            const velocity = Math.round(
+              clamp(s.velocity * clamp(drumTrack.volume, 0, 1.2), 0.05, 1) * 127,
+            );
+            drumEvents.push({
+              tick: startTick,
+              order: 20,
+              bytes: [0x90 | drumChannel, gmNote, velocity],
+            });
+            drumEvents.push({
+              tick: endTick,
+              order: 10,
+              bytes: [0x80 | drumChannel, gmNote, 0],
+            });
+          }
+        }
+      }
     }
-    const count = Math.min(project.totalSteps, drumTrack.steps.length);
-    for (let step = 0; step < count; step += 1) {
-      const s = drumTrack.steps[step];
-      if (!s || !s.active) {
+  } else {
+    for (const drumTrack of project.drumTracks) {
+      const gmNote = GM_DRUM_NOTES[drumTrack.id];
+      if (gmNote === undefined) {
         continue;
       }
-      const startTick = stepToTick(step, swing);
-      const endTick = startTick + Math.round(TICKS_PER_STEP * 0.5);
-      const velocity = Math.round(
-        clamp(s.velocity * clamp(drumTrack.volume, 0, 1.2), 0.05, 1) * 127,
-      );
-      drumEvents.push({ tick: startTick, order: 20, bytes: [0x90 | drumChannel, gmNote, velocity] });
-      drumEvents.push({ tick: endTick, order: 10, bytes: [0x80 | drumChannel, gmNote, 0] });
+      const count = Math.min(project.totalSteps, drumTrack.steps.length);
+      for (let step = 0; step < count; step += 1) {
+        const s = drumTrack.steps[step];
+        if (!s || !s.active) {
+          continue;
+        }
+        const startTick = stepToTick(step, swing);
+        const endTick = startTick + Math.round(TICKS_PER_STEP * 0.5);
+        const velocity = Math.round(
+          clamp(s.velocity * clamp(drumTrack.volume, 0, 1.2), 0.05, 1) * 127,
+        );
+        drumEvents.push({ tick: startTick, order: 20, bytes: [0x90 | drumChannel, gmNote, velocity] });
+        drumEvents.push({ tick: endTick, order: 10, bytes: [0x80 | drumChannel, gmNote, 0] });
+      }
     }
   }
   tracks.push(encodeTrackChunk(drumEvents));

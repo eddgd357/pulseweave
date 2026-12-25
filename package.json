@@ -1,6 +1,6 @@
 {
   "name": "pulseweave",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Local-first modular synthesizer, step-sequencer piano roll DAW, and offline WAV/MIDI DSP studio powered by pure TypeScript audio synthesis.",
   "license": "MIT",
   "keywords": [

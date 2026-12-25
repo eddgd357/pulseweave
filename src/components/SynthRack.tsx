@@ -1,6 +1,16 @@
 import React from 'react';
-import { Volume2, Waves, Activity, Sliders, Radio } from 'lucide-react';
-import type { AdsrConfig, FilterType, LfoTarget, SynthPatch, SynthTrack, Waveform } from '@/core/types';
+import { Volume2, Waves, Activity, Sliders, Radio, Sparkles } from 'lucide-react';
+import type {
+  AdsrConfig,
+  ArpConfig,
+  ArpMode,
+  FilterType,
+  LfoTarget,
+  SynthPatch,
+  SynthTrack,
+  Waveform,
+} from '@/core/types';
+import { DEFAULT_ARP_CONFIG } from '@/store/useDawStore';
 import { RotaryKnob } from './RotaryKnob';
 
 interface SynthRackProps {
@@ -8,8 +18,25 @@ interface SynthRackProps {
   selectedTrackId: string;
   onSelectTrack: (trackId: string) => void;
   onUpdatePatch: (trackId: string, patch: Partial<SynthPatch>) => void;
+  onUpdateArp: (trackId: string, patch: Partial<ArpConfig>) => void;
   onAuditionNote: (trackId: string, pitch: number) => void;
 }
+
+const ARP_MODES: Array<{ id: ArpMode; label: string }> = [
+  { id: 'off', label: 'Off' },
+  { id: 'up', label: 'Up' },
+  { id: 'down', label: 'Down' },
+  { id: 'upDown', label: 'UpDown' },
+  { id: 'random', label: 'Random' },
+];
+
+const ARP_RATES: Array<{ steps: number; label: string }> = [
+  { steps: 1, label: '1/16' },
+  { steps: 2, label: '1/8' },
+  { steps: 4, label: '1/4' },
+];
+
+const ARP_OCTAVES = [1, 2, 3] as const;
 
 const WAVEFORMS: Array<{ id: Waveform; label: string; path: string }> = [
   { id: 'sine', label: 'SIN', path: 'M 2 9 Q 6 2, 10 9 T 18 9' },
@@ -142,15 +169,19 @@ export const SynthRack: React.FC<SynthRackProps> = ({
   selectedTrackId,
   onSelectTrack,
   onUpdatePatch,
+  onUpdateArp,
   onAuditionNote,
 }) => {
   const track = tracks.find((t) => t.id === selectedTrackId) ?? tracks[0];
   if (!track) return null;
 
   const { patch } = track;
+  const arp: ArpConfig = track.arp ?? DEFAULT_ARP_CONFIG;
+  const arpEnabled = arp.mode !== 'off';
   const accent = track.color;
 
   const update = (partial: Partial<SynthPatch>) => onUpdatePatch(track.id, partial);
+  const updateArp = (partial: Partial<ArpConfig>) => onUpdateArp(track.id, partial);
   const updateAmpEnv = (partial: Partial<AdsrConfig>) =>
     update({ ampEnv: { ...patch.ampEnv, ...partial } });
   const updateFilterEnv = (partial: Partial<AdsrConfig>) =>
@@ -161,12 +192,13 @@ export const SynthRack: React.FC<SynthRackProps> = ({
   const filtCurve = buildAdsrPath(patch.filterEnv, 290, 92);
 
   return (
-    <div className="flex h-full flex-col gap-2.5 overflow-y-auto p-3">
+    <div className="flex h-full flex-col gap-2 overflow-y-auto p-2.5">
       {/* Track selector bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/85 bg-[#0e121b] px-3 py-2 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/85 bg-[#0e121b] px-3 py-1.5 shrink-0">
         <div className="flex items-center gap-1.5">
           {tracks.map((t) => {
             const active = t.id === track.id;
+            const hasArp = Boolean(t.arp && t.arp.mode !== 'off');
             return (
               <button
                 key={t.id}
@@ -182,7 +214,7 @@ export const SynthRack: React.FC<SynthRackProps> = ({
                       }
                     : undefined
                 }
-                className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                className={`flex items-center gap-2 rounded-lg border px-3 py-1 text-xs font-medium transition-all cursor-pointer ${
                   active
                     ? ''
                     : 'border-slate-800 bg-[#131926] text-slate-400 hover:border-slate-700 hover:text-slate-200'
@@ -196,6 +228,11 @@ export const SynthRack: React.FC<SynthRackProps> = ({
                   }}
                 />
                 <span>{t.name}</span>
+                {hasArp && (
+                  <span className="rounded bg-sky-500/20 px-1 py-[0.5px] font-mono text-[8px] font-bold text-sky-300">
+                    ARP
+                  </span>
+                )}
                 {t.mute && <span className="text-[9px] font-mono text-rose-400">M</span>}
               </button>
             );
@@ -205,12 +242,165 @@ export const SynthRack: React.FC<SynthRackProps> = ({
         <button
           type="button"
           onClick={() => onAuditionNote(track.id, track.name.toLowerCase().includes('bass') ? 45 : 60)}
-          className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#151b28] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-400/50 hover:text-sky-300 cursor-pointer"
+          className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#151b28] px-3 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-sky-400/50 hover:text-sky-300 cursor-pointer"
         >
           <Volume2 className="h-3.5 w-3.5" style={{ color: accent }} />
           Audition Voice
         </button>
       </div>
+
+      {/* Compact Tactile Arpeggiator Rack Module */}
+      <section
+        aria-label="Arpeggiator"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/85 bg-[#0e121b] px-3.5 py-2 shrink-0 shadow-[0_6px_18px_rgba(0,0,0,0.3)]"
+      >
+        {/* Title & Active LED */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            className="flex h-7 w-7 items-center justify-center rounded-lg border transition-colors"
+            style={
+              arpEnabled
+                ? {
+                    borderColor: `${accent}70`,
+                    backgroundColor: `${accent}1e`,
+                    color: accent,
+                    boxShadow: `0 0 12px ${accent}2a`,
+                  }
+                : {
+                    borderColor: 'rgba(51,65,85,0.7)',
+                    backgroundColor: '#111622',
+                    color: '#64748b',
+                  }
+            }
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-200">
+                Arpeggiator
+              </h3>
+              <span
+                className={`rounded px-1.5 py-[1px] font-mono text-[8.5px] font-bold ${
+                  arpEnabled
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-slate-800 text-slate-500'
+                }`}
+              >
+                {arpEnabled ? 'ACTIVE' : 'OFF'}
+              </span>
+            </div>
+            <span className="font-mono text-[9px] text-slate-500">
+              Algorithmic Step Engine · {track.name}
+            </span>
+          </div>
+        </div>
+
+        {/* Mode Selector */}
+        <div className="flex items-center gap-1.5">
+          <span className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+            Mode
+          </span>
+          <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-[#080b12] p-0.5">
+            {ARP_MODES.map((m) => {
+              const active = arp.mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => updateArp({ mode: m.id })}
+                  style={
+                    active && m.id !== 'off'
+                      ? {
+                          borderColor: `${accent}88`,
+                          backgroundColor: `${accent}24`,
+                          color: '#f8fafc',
+                        }
+                      : undefined
+                  }
+                  className={`rounded-md border px-2 py-1 font-mono text-[10px] font-semibold transition-all cursor-pointer ${
+                    active
+                      ? m.id === 'off'
+                        ? 'border-slate-600/80 bg-slate-800/90 text-slate-200'
+                        : ''
+                      : 'border-transparent text-slate-500 hover:bg-slate-800/50 hover:text-slate-200'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Rate Selector */}
+        <div className={`flex items-center gap-1.5 transition-opacity ${arpEnabled ? 'opacity-100' : 'opacity-55'}`}>
+          <span className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+            Rate
+          </span>
+          <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-[#080b12] p-0.5">
+            {ARP_RATES.map((r) => {
+              const active = arp.rateSteps === r.steps;
+              return (
+                <button
+                  key={r.steps}
+                  type="button"
+                  onClick={() => updateArp({ rateSteps: r.steps })}
+                  className={`rounded-md border px-2 py-1 font-mono text-[10px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                      : 'border-transparent text-slate-500 hover:bg-slate-800/50 hover:text-slate-200'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Octaves Selector */}
+        <div className={`flex items-center gap-1.5 transition-opacity ${arpEnabled ? 'opacity-100' : 'opacity-55'}`}>
+          <span className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+            Octaves
+          </span>
+          <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-[#080b12] p-0.5">
+            {ARP_OCTAVES.map((oct) => {
+              const active = arp.octaves === oct;
+              return (
+                <button
+                  key={oct}
+                  type="button"
+                  onClick={() => updateArp({ octaves: oct })}
+                  className={`w-7 rounded-md border py-1 font-mono text-[10px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'border-violet-400/70 bg-violet-500/20 text-violet-200'
+                      : 'border-transparent text-slate-500 hover:bg-slate-800/50 hover:text-slate-200'
+                  }`}
+                >
+                  {oct}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Gate Knob */}
+        <div className={`flex items-center gap-2 transition-opacity ${arpEnabled ? 'opacity-100' : 'opacity-55'}`}>
+          <RotaryKnob
+            label="Gate"
+            size={34}
+            value={arp.gate}
+            min={0.2}
+            max={1.0}
+            step={0.02}
+            defaultValue={0.72}
+            color={accent}
+            format={fmtPct}
+            onChange={(v) => updateArp({ gate: v })}
+          />
+        </div>
+      </section>
 
       {/* 4-Module Hardware Rack Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 flex-1 min-h-0">

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { exportProjectToMidi } from '@/core/export/midiExporter';
 import { encodeWav } from '@/core/export/wavEncoder';
-import { PRESETS } from '@/core/presets';
+import { getPresetById, PRESETS } from '@/core/presets';
+import type { SongProject } from '@/core/types';
+
+function cloneProject(project: SongProject): SongProject {
+  return JSON.parse(JSON.stringify(project)) as SongProject;
+}
 
 function readAscii(bytes: Uint8Array, offset: number, length: number): string {
   return String.fromCharCode(...bytes.slice(offset, offset + length));
@@ -32,21 +37,26 @@ function readVlq(bytes: Uint8Array, start: number, end: number): { value: number
 interface ParsedTrack {
   bytes: Uint8Array;
   tempoMicros: number[];
+  markers: Array<{ tick: number; text: string }>;
+  totalTicks: number;
   endsWithEot: boolean;
-  noteOns: Array<{ channel: number; pitch: number; velocity: number }>;
-  noteOffs: Array<{ channel: number; pitch: number; velocity: number }>;
+  noteOns: Array<{ tick: number; channel: number; pitch: number; velocity: number }>;
+  noteOffs: Array<{ tick: number; channel: number; pitch: number; velocity: number }>;
 }
 
 function parseMidiTrack(bytes: Uint8Array, start: number, length: number): ParsedTrack {
   const end = start + length;
   let pos = start;
+  let tick = 0;
   const tempoMicros: number[] = [];
-  const noteOns: Array<{ channel: number; pitch: number; velocity: number }> = [];
-  const noteOffs: Array<{ channel: number; pitch: number; velocity: number }> = [];
+  const markers: Array<{ tick: number; text: string }> = [];
+  const noteOns: Array<{ tick: number; channel: number; pitch: number; velocity: number }> = [];
+  const noteOffs: Array<{ tick: number; channel: number; pitch: number; velocity: number }> = [];
   let endsWithEot = false;
 
   while (pos < end) {
     const delta = readVlq(bytes, pos, end);
+    tick += delta.value;
     pos = delta.next;
     expect(pos).toBeLessThan(end);
     const status = bytes[pos];
@@ -65,6 +75,8 @@ function parseMidiTrack(bytes: Uint8Array, start: number, length: number): Parse
         tempoMicros.push(
           (bytes[dataStart] << 16) | (bytes[dataStart + 1] << 8) | bytes[dataStart + 2],
         );
+      } else if (metaType === 0x06) {
+        markers.push({ tick, text: readAscii(bytes, dataStart, metaLen.value) });
       } else if (metaType === 0x2f && metaLen.value === 0) {
         endsWithEot = dataEnd === end;
       }
@@ -76,12 +88,12 @@ function parseMidiTrack(bytes: Uint8Array, start: number, length: number): Parse
         const pitch = bytes[pos];
         const velocity = bytes[pos + 1];
         pos += 2;
-        noteOns.push({ channel, pitch, velocity });
+        noteOns.push({ tick, channel, pitch, velocity });
       } else if (type === 0x80) {
         const pitch = bytes[pos];
         const velocity = bytes[pos + 1];
         pos += 2;
-        noteOffs.push({ channel, pitch, velocity });
+        noteOffs.push({ tick, channel, pitch, velocity });
       } else if (type === 0xb0 || type === 0xa0 || type === 0xe0) {
         pos += 2;
       } else if (type === 0xc0 || type === 0xd0) {
@@ -96,10 +108,44 @@ function parseMidiTrack(bytes: Uint8Array, start: number, length: number): Parse
   return {
     bytes: bytes.slice(start, end),
     tempoMicros,
+    markers,
+    totalTicks: tick,
     endsWithEot,
     noteOns,
     noteOffs,
   };
+}
+
+function parseSmf(midi: Uint8Array): {
+  format: number;
+  numTracks: number;
+  ppq: number;
+  tracks: ParsedTrack[];
+} {
+  const view = new DataView(midi.buffer, midi.byteOffset, midi.byteLength);
+  expect(readAscii(midi, 0, 4)).toBe('MThd');
+  expect(view.getUint32(4, false)).toBe(6);
+  const format = view.getUint16(8, false);
+  const numTracks = view.getUint16(10, false);
+  const ppq = view.getUint16(12, false);
+
+  const tracks: ParsedTrack[] = [];
+  let cursor = 14;
+  for (let t = 0; t < numTracks; t += 1) {
+    expect(readAscii(midi, cursor, 4)).toBe('MTrk');
+    const chunkLen = view.getUint32(cursor + 4, false);
+    cursor += 8;
+    expect(cursor + chunkLen).toBeLessThanOrEqual(midi.byteLength);
+
+    const parsed = parseMidiTrack(midi, cursor, chunkLen);
+    expect(parsed.endsWithEot).toBe(true);
+    expect(Array.from(parsed.bytes.slice(-4))).toEqual([0x00, 0xff, 0x2f, 0x00]);
+    tracks.push(parsed);
+    cursor += chunkLen;
+  }
+
+  expect(cursor).toBe(midi.byteLength);
+  return { format, numTracks, ppq, tracks };
 }
 
 describe('audio & MIDI codecs', () => {
@@ -196,42 +242,20 @@ describe('audio & MIDI codecs', () => {
   describe('exportProjectToMidi', () => {
     it('encodes valid SMF Type-1 file with 480 PPQ, 6 MTrk chunks, tempo meta, EOT, and GM ch-10 drums', () => {
       const project = PRESETS[0].project;
-      const midi = exportProjectToMidi(project);
-      const view = new DataView(midi.buffer, midi.byteOffset, midi.byteLength);
+      const smf = parseSmf(exportProjectToMidi(project));
 
-      // Header chunk
-      expect(readAscii(midi, 0, 4)).toBe('MThd');
-      expect(view.getUint32(4, false)).toBe(6);
-      expect(view.getUint16(8, false)).toBe(1); // SMF Type-1
-      const numTracks = view.getUint16(10, false);
-      expect(numTracks).toBe(6); // 1 meta + 4 synth + 1 drum
-      expect(view.getUint16(12, false)).toBe(480); // PPQ
-
-      const parsedTracks: ParsedTrack[] = [];
-      let cursor = 14;
-      for (let t = 0; t < numTracks; t += 1) {
-        expect(readAscii(midi, cursor, 4)).toBe('MTrk');
-        const chunkLen = view.getUint32(cursor + 4, false);
-        cursor += 8;
-        expect(cursor + chunkLen).toBeLessThanOrEqual(midi.byteLength);
-
-        const parsed = parseMidiTrack(midi, cursor, chunkLen);
-        expect(parsed.endsWithEot).toBe(true);
-        // Verify exact trailing delta + end-of-track bytes: 00 FF 2F 00
-        expect(Array.from(parsed.bytes.slice(-4))).toEqual([0x00, 0xff, 0x2f, 0x00]);
-        parsedTracks.push(parsed);
-        cursor += chunkLen;
-      }
-
-      expect(cursor).toBe(midi.byteLength);
+      expect(smf.format).toBe(1); // SMF Type-1
+      expect(smf.numTracks).toBe(6); // 1 meta + 4 synth + 1 drum
+      expect(smf.ppq).toBe(480); // PPQ
 
       // Track 0: tempo meta event FF 51 03
       const expectedMicros = Math.round(60_000_000 / project.bpm);
-      expect(parsedTracks[0].tempoMicros).toEqual([expectedMicros]);
+      expect(smf.tracks[0].tempoMicros).toEqual([expectedMicros]);
+      expect(smf.tracks[0].markers).toEqual([]);
 
       // Tracks 1..4: melodic channels (never channel index 9 / GM channel 10)
       for (let t = 1; t <= 4; t += 1) {
-        const track = parsedTracks[t];
+        const track = smf.tracks[t];
         expect(track.noteOns.length).toBe(track.noteOffs.length);
         for (const on of track.noteOns) {
           expect(on.channel).not.toBe(9);
@@ -239,7 +263,7 @@ describe('audio & MIDI codecs', () => {
       }
 
       // Track 5: GM channel 10 (index 9) drum hits
-      const drumTrack = parsedTracks[5];
+      const drumTrack = smf.tracks[5];
       const expectedDrumHits = project.drumTracks.reduce(
         (sum, dt) => sum + dt.steps.slice(0, project.totalSteps).filter((s) => s.active).length,
         0,
@@ -259,6 +283,107 @@ describe('audio & MIDI codecs', () => {
         expect(off.channel).toBe(9);
         expect(allowedGmNotes.has(off.pitch)).toBe(true);
       }
+    });
+
+    it('emits valid SMF Type-1 MIDI with FF 06 section markers and longer tick length when useArrangement is true', () => {
+      const project = getPresetById('neon-vaporwave')!.project;
+      expect(project.arrangement).toBeDefined();
+      expect(project.arrangement!.length).toBe(5);
+
+      const singleBytes = exportProjectToMidi(project);
+      const arrangedBytes = exportProjectToMidi(project, { useArrangement: true });
+
+      const single = parseSmf(singleBytes);
+      const arranged = parseSmf(arrangedBytes);
+
+      expect(arranged.format).toBe(1);
+      expect(arranged.numTracks).toBe(6);
+      expect(arranged.ppq).toBe(480);
+
+      // Track 0 carries tempo meta and exact FF 06 section markers at each section start tick
+      const expectedMicros = Math.round(60_000_000 / project.bpm);
+      expect(arranged.tracks[0].tempoMicros).toEqual([expectedMicros]);
+
+      const ticksPerPattern = project.totalSteps * (480 / 4);
+      const expectedMarkers: Array<{ tick: number; text: string }> = [];
+      let cursorTicks = 0;
+      for (const section of project.arrangement!) {
+        expectedMarkers.push({ tick: cursorTicks, text: section.name });
+        cursorTicks += section.repeats * ticksPerPattern;
+      }
+      expect(arranged.tracks[0].markers).toEqual(expectedMarkers);
+      expect(single.tracks[0].markers).toEqual([]);
+
+      // Total arranged tick length is substantially longer than single-loop export
+      const singleMaxTick = Math.max(...single.tracks.map((t) => t.totalTicks));
+      const arrangedMaxTick = Math.max(...arranged.tracks.map((t) => t.totalTicks));
+      expect(arrangedMaxTick).toBeGreaterThan(singleMaxTick * 4);
+      expect(arrangedBytes.byteLength).toBeGreaterThan(singleBytes.byteLength);
+
+      // Every track has matched note-on/note-off pairs and drum events stay on GM channel 10
+      let totalArrangedMelodicNotes = 0;
+      let totalSingleMelodicNotes = 0;
+      for (let t = 1; t <= 4; t += 1) {
+        expect(arranged.tracks[t].noteOns.length).toBe(arranged.tracks[t].noteOffs.length);
+        totalArrangedMelodicNotes += arranged.tracks[t].noteOns.length;
+        totalSingleMelodicNotes += single.tracks[t].noteOns.length;
+      }
+      expect(totalArrangedMelodicNotes).toBeGreaterThan(totalSingleMelodicNotes);
+
+      const arrangedDrums = arranged.tracks[5];
+      expect(arrangedDrums.noteOns.length).toBe(arrangedDrums.noteOffs.length);
+      expect(arrangedDrums.noteOns.length).toBeGreaterThan(single.tracks[5].noteOns.length);
+      expect(arrangedDrums.noteOns.every((on) => on.channel === 9)).toBe(true);
+    });
+
+    it('filters per-section active tracks in arrangement mode and expands arpeggiated notes', () => {
+      const project = cloneProject(getPresetById('neon-vaporwave')!.project);
+      project.swing = 0;
+      const patternTicks = project.totalSteps * 120;
+      project.arrangement = [
+        {
+          id: 's1',
+          name: 'Breakdown',
+          color: '#38bdf8',
+          repeats: 1,
+          activeSynthTrackIds: ['track-pad'],
+          activeDrumTrackIds: ['hihat'],
+        },
+        {
+          id: 's2',
+          name: 'Full Drop',
+          color: '#f43f5e',
+          repeats: 1,
+          activeSynthTrackIds: ['track-lead', 'track-pad', 'track-arp'],
+          activeDrumTrackIds: ['kick', 'hihat'],
+        },
+      ];
+
+      const arranged = parseSmf(exportProjectToMidi(project, { useArrangement: true }));
+      expect(arranged.tracks[0].markers).toEqual([
+        { tick: 0, text: 'Breakdown' },
+        { tick: patternTicks, text: 'Full Drop' },
+      ]);
+
+      // Track 1 is track-lead: must have no notes in [0, patternTicks) and notes in [patternTicks, 2*patternTicks)
+      const leadTrack = arranged.tracks[1];
+      expect(leadTrack.noteOns.length).toBeGreaterThan(0);
+      expect(leadTrack.noteOns.every((on) => on.tick >= patternTicks)).toBe(true);
+
+      // Drum track: kick (GM 36) should only appear starting at patternTicks
+      const kickHits = arranged.tracks[5].noteOns.filter((on) => on.pitch === 36);
+      expect(kickHits.length).toBeGreaterThan(0);
+      expect(kickHits.every((on) => on.tick >= patternTicks)).toBe(true);
+
+      // Arpeggiator expansion check on single-loop export (track-arp is index 3 -> MIDI track 4)
+      const arpOn = parseSmf(exportProjectToMidi(project)).tracks[4].noteOns;
+      const offProject = cloneProject(project);
+      offProject.synthTracks[3].arp = { mode: 'off', rateSteps: 2, octaves: 2, gate: 0.72 };
+      const arpOff = parseSmf(exportProjectToMidi(offProject)).tracks[4].noteOns;
+
+      // Arpeggiating held 3-note chords at 1/8 over 32 steps emits 16 single-note hits vs 12 chord notes
+      expect(arpOn.length).toBe(16);
+      expect(arpOff.length).toBe(12);
     });
   });
 });

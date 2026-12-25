@@ -129,10 +129,18 @@ function base64UrlToBytes(input: string): Uint8Array {
   return new Uint8Array(out);
 }
 
+/**
+ * Serializes a v1 or v2 SongProject (including optional track `arp` and `arrangement` timelines)
+ * into pretty-printed JSON.
+ */
 export function serializeProject(project: SongProject): string {
   return JSON.stringify(project, null, 2);
 }
 
+/**
+ * Parses and validates a JSON SongProject string (accepting v1 and v2 schemas while
+ * preserving optional `arp` and `arrangement` fields).
+ */
 export function deserializeProject(json: string): SongProject {
   let parsed: unknown;
   try {
@@ -152,12 +160,20 @@ export function deserializeProject(json: string): SongProject {
   return candidate;
 }
 
+/**
+ * Encodes a v1 or v2 SongProject (including `arp` and `arrangement`) into a URL-safe
+ * `#pw=<base64url>` hash string.
+ */
 export function encodeProjectToHash(project: SongProject): string {
   const compact = JSON.stringify(project);
   const encoded = bytesToBase64Url(utf8Encode(compact));
   return `#${HASH_PREFIX}${encoded}`;
 }
 
+/**
+ * Decodes and validates a SongProject from a `#pw=<base64url>` URL hash, returning `null`
+ * if malformed or schema-invalid.
+ */
 export function decodeProjectFromHash(hash: string): SongProject | null {
   if (typeof hash !== 'string' || hash.trim().length === 0) {
     return null;

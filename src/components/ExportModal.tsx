@@ -1,5 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Download, FileAudio, FileJson, FileMusic, Upload, X, CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileAudio,
+  FileJson,
+  FileMusic,
+  Layers,
+  Repeat,
+  Upload,
+  X,
+} from 'lucide-react';
 import type { RenderResult, SongProject } from '@/core/types';
 import { deserializeProject } from '@/core/serialization';
 import {
@@ -7,10 +18,14 @@ import {
   downloadProjectJson,
   downloadWavFromProject,
 } from '@/export/downloadManager';
+import { getEffectiveArrangement } from '@/store/useDawStore';
+
+type ExportScope = 'pattern' | 'arrangement';
 
 interface ExportModalProps {
   open: boolean;
   project: SongProject;
+  defaultArrangementMode?: boolean;
   onClose: () => void;
   onImportProject: (project: SongProject, label?: string) => void;
   onNotify: (msg: string, kind: 'info' | 'success' | 'warning' | 'error') => void;
@@ -19,10 +34,14 @@ interface ExportModalProps {
 export const ExportModal: React.FC<ExportModalProps> = ({
   open,
   project,
+  defaultArrangementMode = false,
   onClose,
   onImportProject,
   onNotify,
 }) => {
+  const [scope, setScope] = useState<ExportScope>(
+    defaultArrangementMode ? 'arrangement' : 'pattern',
+  );
   const [bitDepth, setBitDepth] = useState<16 | 24>(24);
   const [bars, setBars] = useState<2 | 4 | 8>(4);
   const [sampleRate, setSampleRate] = useState<44100 | 48000>(44100);
@@ -30,6 +49,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [lastRender, setLastRender] = useState<RenderResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      setScope(defaultArrangementMode ? 'arrangement' : 'pattern');
+      setImportError(null);
+    }
+  }, [open, defaultArrangementMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -40,20 +66,45 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const effectiveArrangement = useMemo(() => getEffectiveArrangement(project), [project]);
+  const patternBars = Math.max(16, Math.round(project.totalSteps / 16) * 16) / 16;
+  const arrangementBars = useMemo(
+    () =>
+      effectiveArrangement.reduce((sum, s) => sum + Math.max(1, Math.round(s.repeats)), 0) *
+      patternBars,
+    [effectiveArrangement, patternBars],
+  );
+
   if (!open) return null;
+
+  const useArrangement = scope === 'arrangement';
+  const exportTargetProject: SongProject =
+    useArrangement && (!project.arrangement || project.arrangement.length === 0)
+      ? { ...project, arrangement: effectiveArrangement }
+      : project;
+
+  const activeBars = useArrangement ? arrangementBars : bars;
+  const estSeconds = ((activeBars * 16 * 60) / (Math.max(40, project.bpm) * 4)).toFixed(1);
 
   const handleRenderWav = () => {
     setRendering(true);
     setImportError(null);
     window.setTimeout(() => {
       try {
-        const result = downloadWavFromProject(project, {
+        const result = downloadWavFromProject(exportTargetProject, {
           bitDepth,
-          bars,
+          bars: useArrangement ? undefined : bars,
           sampleRate,
+          useArrangement,
         });
         setLastRender(result);
-        onNotify(`Rendered ${bars}-bar ${bitDepth}-bit WAV (${result.peakDb.toFixed(1)} dB peak)`, 'success');
+        const scopeDesc = useArrangement
+          ? `Full Song (${arrangementBars} bars)`
+          : `${bars}-bar pattern`;
+        onNotify(
+          `Rendered ${scopeDesc} ${bitDepth}-bit WAV (${result.peakDb.toFixed(1)} dB peak)`,
+          'success',
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'WAV render failed.';
         onNotify(msg, 'error');
@@ -65,8 +116,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleExportMidi = () => {
     try {
-      downloadMidiFromProject(project);
-      onNotify(`Exported MIDI file for "${project.name}"`, 'success');
+      downloadMidiFromProject(exportTargetProject, { useArrangement });
+      const scopeDesc = useArrangement ? 'Full Song Arrangement' : 'Pattern Loop';
+      onNotify(`Exported ${scopeDesc} MIDI for "${project.name}"`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'MIDI export failed.', 'error');
     }
@@ -104,8 +156,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     reader.readAsText(file);
   };
 
-  const estSeconds = ((bars * 16 * 60) / (project.bpm * 4)).toFixed(1);
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
@@ -142,7 +192,48 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </button>
         </div>
 
-        <div className="space-y-4 p-5 max-h-[78vh] overflow-y-auto">
+        <div className="space-y-3.5 p-5 max-h-[78vh] overflow-y-auto">
+          {/* Global Export Scope Switcher (applies to WAV & MIDI) */}
+          <section className="rounded-lg border border-slate-800/90 bg-[#090c13] p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                Export Scope (WAV &amp; MIDI)
+              </span>
+              <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                {useArrangement
+                  ? `${effectiveArrangement.length} sections · ${arrangementBars} bars · ≈ ${estSeconds}s`
+                  : `Pattern loop · ${patternBars} bars base`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setScope('pattern')}
+                className={`flex items-center justify-center gap-2 rounded-lg border py-2 text-xs font-semibold transition-all cursor-pointer ${
+                  !useArrangement
+                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.16)]'
+                    : 'border-slate-800 bg-[#121724] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                <span>Pattern Loop</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('arrangement')}
+                className={`flex items-center justify-center gap-2 rounded-lg border py-2 text-xs font-semibold transition-all cursor-pointer ${
+                  useArrangement
+                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100 shadow-[0_0_14px_rgba(52,211,153,0.18)]'
+                    : 'border-slate-800 bg-[#121724] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Full Song Arrangement</span>
+              </button>
+            </div>
+          </section>
+
           {/* 1. Stereo WAV Offline Render */}
           <section className="rounded-lg border border-sky-500/25 bg-[#090c13] p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -152,7 +243,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   Render Stereo WAV
                 </h3>
               </div>
-              <span className="font-mono text-[10px] text-slate-400">≈ {estSeconds}s</span>
+              <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                {activeBars} bars · ≈ {estSeconds}s
+              </span>
             </div>
 
             <div className="grid grid-cols-3 gap-2.5">
@@ -179,27 +272,33 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
               </div>
 
-              {/* Bars */}
+              {/* Bars (Pattern Loop) or Arrangement Summary */}
               <div className="space-y-1">
                 <span className="block text-[9.5px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                  Length
+                  {useArrangement ? 'Song Length' : 'Length'}
                 </span>
-                <div className="grid grid-cols-3 gap-1">
-                  {([2, 4, 8] as const).map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => setBars(b)}
-                      className={`rounded border py-1 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer ${
-                        bars === b
-                          ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
-                          : 'border-slate-800 bg-[#121724] text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {b}b
-                    </button>
-                  ))}
-                </div>
+                {useArrangement ? (
+                  <div className="flex h-[27px] items-center justify-center rounded border border-emerald-500/40 bg-emerald-500/10 px-2 font-mono text-[10.5px] font-semibold text-emerald-200 tabular-nums">
+                    {arrangementBars} bars ({effectiveArrangement.length}s)
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-1">
+                    {([2, 4, 8] as const).map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        onClick={() => setBars(b)}
+                        className={`rounded border py-1 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                          bars === b
+                            ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                            : 'border-slate-800 bg-[#121724] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {b}b
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Sample rate */}
@@ -246,20 +345,35 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="flex w-full items-center justify-center gap-2 rounded-lg border border-sky-400/70 bg-gradient-to-r from-sky-500/30 via-indigo-500/25 to-violet-500/30 py-2.5 text-xs font-semibold text-white shadow-[0_0_20px_rgba(56,189,248,0.2)] transition-all hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              {rendering ? 'Rendering Offline PCM...' : `Bounce & Download .wav (${bitDepth}-bit / ${sampleRate / 1000} kHz)`}
+              {rendering
+                ? 'Rendering Offline PCM...'
+                : `Bounce & Download .wav (${useArrangement ? 'Full Song' : `${bars} Bars`} · ${bitDepth}-bit / ${sampleRate / 1000} kHz)`}
             </button>
           </section>
 
           {/* 2. MIDI Export */}
           <section className="flex items-center justify-between gap-4 rounded-lg border border-slate-800/90 bg-[#090c13] p-4">
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-violet-500/30 bg-violet-500/15 text-violet-300">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-violet-500/30 bg-violet-500/15 text-violet-300">
                 <FileMusic className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-xs font-semibold text-slate-100">Standard MIDI (.mid)</h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs font-semibold text-slate-100">Standard MIDI (.mid)</h3>
+                  <span
+                    className={`rounded px-1.5 py-[1px] font-mono text-[9px] font-semibold ${
+                      useArrangement
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-sky-500/15 text-sky-300'
+                    }`}
+                  >
+                    {useArrangement ? 'FULL SONG' : 'PATTERN'}
+                  </span>
+                </div>
                 <p className="text-[11px] text-slate-400">
-                  All synth notes, drum hits &amp; tempo map for any external DAW
+                  {useArrangement
+                    ? 'Full multi-section MIDI with arpeggiated notes, drum lanes & section markers'
+                    : 'Pattern loop with arpeggiated synth notes, drum hits & tempo map'}
                 </p>
               </div>
             </div>
@@ -276,13 +390,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <section className="rounded-lg border border-slate-800/90 bg-[#090c13] p-4 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
                   <FileJson className="h-4 w-4" />
                 </div>
                 <div>
                   <h3 className="text-xs font-semibold text-slate-100">Project File (.pulseweave.json)</h3>
                   <p className="text-[11px] text-slate-400">
-                    Save or restore every synth patch, note, drum step &amp; FX setting
+                    Save or restore every synth patch, arpeggiator, arrangement, drum step &amp; FX
                   </p>
                 </div>
               </div>

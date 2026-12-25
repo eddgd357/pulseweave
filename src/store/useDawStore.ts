@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getDefaultArrangement } from '@/core/arpeggiator';
 import {
   canRedo,
   canUndo,
@@ -10,20 +11,41 @@ import {
 } from '@/core/history';
 import { DEFAULT_PRESET_ID, PRESETS, getPresetById } from '@/core/presets';
 import { decodeProjectFromHash, encodeProjectToHash } from '@/core/serialization';
-import { buildChord, generateEuclideanRhythm, getScaleNotes } from '@/core/theory';
+import { buildChord, generateEuclideanRhythm, getScaleNotes, midiToNoteName } from '@/core/theory';
 import type {
+  ArpConfig,
   DrumTrack,
   DrumVoiceId,
   FxRackConfig,
   MidiNote,
   ScaleName,
   SongProject,
+  SongSection,
+  StageVisualTheme,
   SynthPatch,
   SynthTrack,
 } from '@/core/types';
 import type { ToastItem, ToastKind } from '@/components/ToastContainer';
 
-export type StudioTab = 'sequencer' | 'synth' | 'mixer';
+export type StudioTab = 'sequencer' | 'arrange' | 'synth' | 'mixer' | 'stage';
+
+export const DEFAULT_ARP_CONFIG: ArpConfig = {
+  mode: 'off',
+  rateSteps: 1,
+  octaves: 1,
+  gate: 0.72,
+};
+
+const SECTION_TEMPLATES: Array<{ name: string; color: string; filterScale: number }> = [
+  { name: 'Intro', color: '#38bdf8', filterScale: 0.68 },
+  { name: 'Verse', color: '#a78bfa', filterScale: 0.92 },
+  { name: 'Chorus / Drop', color: '#fb7185', filterScale: 1.15 },
+  { name: 'Bridge', color: '#fbbf24', filterScale: 0.82 },
+  { name: 'Outro', color: '#34d399', filterScale: 0.58 },
+  { name: 'Breakdown', color: '#f472b6', filterScale: 0.74 },
+  { name: 'Build', color: '#22d3ee', filterScale: 1.05 },
+  { name: 'Finale', color: '#fb923c', filterScale: 1.2 },
+];
 
 function cloneProject(project: SongProject): SongProject {
   if (typeof structuredClone === 'function') {
@@ -34,6 +56,13 @@ function cloneProject(project: SongProject): SongProject {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}-${Date.now().toString(36).slice(-4)}`;
+}
+
+export function getEffectiveArrangement(project: SongProject): SongSection[] {
+  if (project.arrangement && project.arrangement.length > 0) {
+    return project.arrangement;
+  }
+  return getDefaultArrangement(project);
 }
 
 function getInitialBootState(): { project: SongProject; activePresetId: string | null } {
@@ -64,7 +93,13 @@ export interface DawStoreState {
   shortcutsOpen: boolean;
   toasts: ToastItem[];
 
-  // Actions
+  // PulseWeave v2.0 State
+  arrangementMode: boolean;
+  activeSectionIndex: number;
+  stageTheme: StageVisualTheme;
+  chordPadOpen: boolean;
+
+  // Core Actions
   loadPreset: (id: string) => void;
   importProject: (project: SongProject, label?: string) => void;
   setActiveTab: (tab: StudioTab) => void;
@@ -97,10 +132,24 @@ export interface DawStoreState {
   setShortcutsOpen: (open: boolean) => void;
   addToast: (msg: string, kind?: ToastKind) => void;
   removeToast: (id: string) => void;
+
+  // PulseWeave v2.0 Actions
+  setArrangementMode: (enabled: boolean) => void;
+  setActiveSectionIndex: (index: number) => void;
+  setStageTheme: (theme: StageVisualTheme) => void;
+  setChordPadOpen: (open: boolean) => void;
+  updateTrackArp: (trackId: string, patch: Partial<ArpConfig>) => void;
+  addSection: () => void;
+  duplicateSection: (id: string) => void;
+  deleteSection: (id: string) => void;
+  updateSection: (id: string, patch: Partial<SongSection>) => void;
+  toggleSectionTrack: (sectionId: string, trackId: string, isDrum: boolean) => void;
+  stampChordToSequencer: (trackId: string, pitches: number[], step?: number) => void;
 }
 
 const boot = getInitialBootState();
 const toastTimers = new Map<string, number>();
+let stampCursorStep = 0;
 
 export const useDawStore = create<DawStoreState>((set, get) => {
   const commitProject = (updater: (draft: SongProject) => void, recordHistory = true) => {
@@ -112,6 +161,13 @@ export const useDawStore = create<DawStoreState>((set, get) => {
         history: recordHistory ? pushHistory(state.history, next) : state.history,
       };
     });
+  };
+
+  const ensureArrangementOnDraft = (draft: SongProject): SongSection[] => {
+    if (!draft.arrangement || draft.arrangement.length === 0) {
+      draft.arrangement = getDefaultArrangement(draft);
+    }
+    return draft.arrangement;
   };
 
   return {
@@ -128,6 +184,11 @@ export const useDawStore = create<DawStoreState>((set, get) => {
     shortcutsOpen: false,
     toasts: [],
 
+    arrangementMode: false,
+    activeSectionIndex: 0,
+    stageTheme: 'cyberGrid',
+    chordPadOpen: false,
+
     loadPreset: (id) => {
       const preset = getPresetById(id);
       if (!preset) {
@@ -135,30 +196,37 @@ export const useDawStore = create<DawStoreState>((set, get) => {
         return;
       }
       const next = cloneProject(preset.project);
+      stampCursorStep = 0;
       set({
         project: next,
         history: createHistory(cloneProject(next)),
         activePresetId: preset.id,
         selectedTrackId: next.synthTracks[0]?.id ?? '',
         currentStep: 0,
+        activeSectionIndex: 0,
       });
       get().addToast(`Loaded "${preset.name}"`, 'info');
     },
 
     importProject: (project, label) => {
       const next = cloneProject(project);
+      stampCursorStep = 0;
       set({
         project: next,
         history: createHistory(cloneProject(next)),
         activePresetId: null,
         selectedTrackId: next.synthTracks[0]?.id ?? '',
         currentStep: 0,
+        activeSectionIndex: 0,
       });
       get().addToast(label ? `Imported ${label}` : `Loaded "${next.name}"`, 'success');
     },
 
     setActiveTab: (activeTab) => set({ activeTab }),
-    setSelectedTrackId: (selectedTrackId) => set({ selectedTrackId }),
+    setSelectedTrackId: (selectedTrackId) => {
+      stampCursorStep = 0;
+      set({ selectedTrackId });
+    },
     setIsPlaying: (isPlaying) => set({ isPlaying }),
     setCurrentStep: (currentStep) => set({ currentStep }),
     setOctave: (octave) => set({ octave: Math.max(1, Math.min(6, Math.round(octave))) }),
@@ -242,6 +310,7 @@ export const useDawStore = create<DawStoreState>((set, get) => {
       }),
 
     clearTrackNotes: (trackId) => {
+      stampCursorStep = 0;
       commitProject((p) => {
         const track = p.synthTracks.find((t) => t.id === trackId);
         if (track) track.notes = [];
@@ -258,7 +327,7 @@ export const useDawStore = create<DawStoreState>((set, get) => {
         const maxMidi = isBass ? 52 : 68;
         const scaleNotes = getScaleNotes(p.rootNote, p.scale, minMidi, maxMidi);
         const baseRoot = scaleNotes[0] ?? (isBass ? 36 : 48) + p.rootNote;
-        const degrees = [0, 5, 3, 4]; // Classic emotive I–vi–IV–V / i–VI–iv–v
+        const degrees = [0, 5, 3, 4]; // Classic emotive I-vi-IV-V / i-VI-iv-v
         const phraseLen = Math.max(4, Math.floor(p.totalSteps / 4));
         const nextNotes: MidiNote[] = [];
 
@@ -361,6 +430,200 @@ export const useDawStore = create<DawStoreState>((set, get) => {
       commitProject((p) => {
         p.fx = { ...p.fx, ...patch };
       }),
+
+    // PulseWeave v2.0 Actions
+    setArrangementMode: (enabled) => {
+      const currentProject = get().project;
+      if (enabled && (!currentProject.arrangement || currentProject.arrangement.length === 0)) {
+        commitProject((p) => {
+          p.arrangement = getDefaultArrangement(p);
+        }, false);
+      }
+      set({ arrangementMode: enabled, activeSectionIndex: 0 });
+    },
+
+    setActiveSectionIndex: (index) => {
+      const sections = getEffectiveArrangement(get().project);
+      const clamped = Math.max(0, Math.min(Math.max(0, sections.length - 1), Math.floor(index)));
+      set({ activeSectionIndex: clamped });
+    },
+
+    setStageTheme: (stageTheme) => set({ stageTheme }),
+
+    setChordPadOpen: (chordPadOpen) => set({ chordPadOpen }),
+
+    updateTrackArp: (trackId, patch) =>
+      commitProject((p) => {
+        const track = p.synthTracks.find((t) => t.id === trackId);
+        if (!track) return;
+        const current = track.arp ?? DEFAULT_ARP_CONFIG;
+        const merged: ArpConfig = {
+          mode: patch.mode ?? current.mode,
+          rateSteps: Math.max(1, Math.min(4, Math.round(patch.rateSteps ?? current.rateSteps))),
+          octaves: Math.max(1, Math.min(3, Math.round(patch.octaves ?? current.octaves))),
+          gate: Math.max(0.2, Math.min(1.0, Number((patch.gate ?? current.gate).toFixed(2)))),
+        };
+        track.arp = merged;
+      }),
+
+    addSection: () => {
+      let addedName = 'Section';
+      commitProject((p) => {
+        const arr = ensureArrangementOnDraft(p);
+        const tpl = SECTION_TEMPLATES[arr.length % SECTION_TEMPLATES.length];
+        addedName = tpl.name;
+        arr.push({
+          id: makeId('sec'),
+          name: tpl.name,
+          color: tpl.color,
+          repeats: 1,
+          activeSynthTrackIds: p.synthTracks.map((t) => t.id),
+          activeDrumTrackIds: p.drumTracks.map((d) => d.id),
+          filterScale: tpl.filterScale,
+        });
+      });
+      get().addToast(`Added "${addedName}" section`, 'info');
+    },
+
+    duplicateSection: (id) => {
+      let dupName = 'Section';
+      commitProject((p) => {
+        const arr = ensureArrangementOnDraft(p);
+        const idx = arr.findIndex((s) => s.id === id);
+        if (idx < 0) return;
+        const src = arr[idx];
+        dupName = src.name.endsWith(' II') ? `${src.name} (Copy)` : `${src.name} II`;
+        const clone: SongSection = {
+          id: makeId('sec'),
+          name: dupName,
+          color: src.color,
+          repeats: src.repeats,
+          activeSynthTrackIds: [...src.activeSynthTrackIds],
+          activeDrumTrackIds: [...src.activeDrumTrackIds],
+          filterScale: src.filterScale ?? 1.0,
+        };
+        arr.splice(idx + 1, 0, clone);
+      });
+      get().addToast(`Duplicated section as "${dupName}"`, 'success');
+    },
+
+    deleteSection: (id) => {
+      const currentSections = getEffectiveArrangement(get().project);
+      if (currentSections.length <= 1) {
+        get().addToast('Arrangement must keep at least one section.', 'warning');
+        return;
+      }
+      let removedName = 'Section';
+      commitProject((p) => {
+        const arr = ensureArrangementOnDraft(p);
+        const idx = arr.findIndex((s) => s.id === id);
+        if (idx >= 0) {
+          removedName = arr[idx].name;
+          arr.splice(idx, 1);
+        }
+      });
+      const updatedCount = getEffectiveArrangement(get().project).length;
+      if (get().activeSectionIndex >= updatedCount) {
+        set({ activeSectionIndex: Math.max(0, updatedCount - 1) });
+      }
+      get().addToast(`Removed "${removedName}" section`, 'info');
+    },
+
+    updateSection: (id, patch) =>
+      commitProject((p) => {
+        const arr = ensureArrangementOnDraft(p);
+        const sec = arr.find((s) => s.id === id);
+        if (!sec) return;
+        if (patch.name !== undefined) sec.name = patch.name;
+        if (patch.color !== undefined) sec.color = patch.color;
+        if (patch.repeats !== undefined) {
+          sec.repeats = Math.max(1, Math.min(4, Math.round(patch.repeats)));
+        }
+        if (patch.filterScale !== undefined) {
+          sec.filterScale = Math.max(0.4, Math.min(1.3, Number(patch.filterScale.toFixed(2))));
+        }
+        if (patch.activeSynthTrackIds !== undefined) {
+          sec.activeSynthTrackIds = [...patch.activeSynthTrackIds];
+        }
+        if (patch.activeDrumTrackIds !== undefined) {
+          sec.activeDrumTrackIds = [...patch.activeDrumTrackIds];
+        }
+      }),
+
+    toggleSectionTrack: (sectionId, trackId, isDrum) =>
+      commitProject((p) => {
+        const arr = ensureArrangementOnDraft(p);
+        const sec = arr.find((s) => s.id === sectionId);
+        if (!sec) return;
+        if (isDrum) {
+          const drumId = trackId as DrumVoiceId;
+          const exists = sec.activeDrumTrackIds.includes(drumId);
+          sec.activeDrumTrackIds = exists
+            ? sec.activeDrumTrackIds.filter((id) => id !== drumId)
+            : [...sec.activeDrumTrackIds, drumId];
+        } else {
+          const exists = sec.activeSynthTrackIds.includes(trackId);
+          sec.activeSynthTrackIds = exists
+            ? sec.activeSynthTrackIds.filter((id) => id !== trackId)
+            : [...sec.activeSynthTrackIds, trackId];
+        }
+      }),
+
+    stampChordToSequencer: (trackId, pitches, step) => {
+      if (pitches.length === 0) return;
+      const state = get();
+      const totalSteps = Math.max(16, state.project.totalSteps);
+      const slotSpan = totalSteps >= 32 ? 8 : 4;
+      let targetStep: number;
+
+      if (step !== undefined && Number.isFinite(step)) {
+        targetStep = Math.max(0, Math.min(totalSteps - 1, Math.floor(step)));
+      } else if (state.isPlaying) {
+        const livePos = ((state.currentStep % totalSteps) + totalSteps) % totalSteps;
+        targetStep = Math.floor(livePos / 4) * 4;
+      } else {
+        const track = state.project.synthTracks.find((t) => t.id === trackId);
+        let openSlot = -1;
+        if (track) {
+          for (let s = 0; s < totalSteps; s += slotSpan) {
+            const occupied = track.notes.some(
+              (n) => Math.floor(n.startStep) >= s && Math.floor(n.startStep) < s + slotSpan,
+            );
+            if (!occupied) {
+              openSlot = s;
+              break;
+            }
+          }
+        }
+        if (openSlot >= 0) {
+          targetStep = openSlot;
+        } else {
+          targetStep = stampCursorStep % totalSteps;
+        }
+        stampCursorStep = (targetStep + slotSpan) % totalSteps;
+      }
+
+      const durationSteps = Math.min(slotSpan >= 8 ? 7.5 : 4, Math.max(1, totalSteps - targetStep));
+      const rootLabel = midiToNoteName(pitches[0]);
+
+      commitProject((p) => {
+        const track = p.synthTracks.find((t) => t.id === trackId);
+        if (!track) return;
+        // Replace existing notes anchored at the exact target step to keep voicings clean
+        track.notes = track.notes.filter((n) => Math.abs(n.startStep - targetStep) > 0.25);
+        pitches.forEach((rawPitch, idx) => {
+          track.notes.push({
+            id: makeId('cp'),
+            pitch: Math.max(24, Math.min(96, Math.round(rawPitch))),
+            startStep: targetStep,
+            durationSteps,
+            velocity: Number(Math.max(0.55, 0.82 - idx * 0.04).toFixed(2)),
+          });
+        });
+      });
+
+      get().addToast(`Stamped ${rootLabel} chord at step ${targetStep + 1}`, 'success');
+    },
 
     undo: () => {
       const { history } = get();

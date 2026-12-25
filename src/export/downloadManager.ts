@@ -32,11 +32,12 @@ export function downloadBlob(blob: Blob, filename: string): void {
 
 export function downloadWavFromProject(
   project: SongProject,
-  options?: { sampleRate?: number; bars?: number; bitDepth?: 16 | 24 },
+  options?: { sampleRate?: number; bars?: number; bitDepth?: 16 | 24; useArrangement?: boolean },
 ): RenderResult {
   const result = renderProjectToStereoPcm(project, {
     sampleRate: options?.sampleRate,
     bars: options?.bars,
+    useArrangement: options?.useArrangement,
   });
   const wavBytes = encodeWav(
     result.left,
@@ -49,8 +50,13 @@ export function downloadWavFromProject(
   return result;
 }
 
-export function downloadMidiFromProject(project: SongProject): void {
-  const midiBytes = exportProjectToMidi(project);
+export function downloadMidiFromProject(
+  project: SongProject,
+  options?: { useArrangement?: boolean },
+): void {
+  const midiBytes = exportProjectToMidi(project, {
+    useArrangement: options?.useArrangement,
+  });
   const blob = new Blob([new Uint8Array(midiBytes)], { type: 'audio/midi' });
   downloadBlob(blob, `${sanitizeFilename(project.name)}.mid`);
 }

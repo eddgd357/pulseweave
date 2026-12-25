@@ -4,6 +4,32 @@ All notable changes to PulseWeave are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-25
+
+### Added
+
+- **Multi-Section Song Arrangement Timeline**
+  - Full song structure editor (`Intro`, `Verse`, `Chorus / Drop`, `Bridge`, `Outro`, plus custom sections) supporting `1..4` pattern loop repeats per section, per-section synth/drum stem gating, and dynamic `filterScale` (`0.4..1.3`) brightness shaping.
+  - Real-time **Song Arrangement Mode** playback with automatic section progression alongside classic pattern loop playback.
+  - Full-arrangement offline stereo WAV (`renderProjectToStereoPcm(project, { useArrangement: true })`) and SMF Type-1 MIDI (`exportProjectToMidi(project, { useArrangement: true })`) exports in both the browser Export Studio and headless CLI, preserving continuous reverb/delay tails across section boundaries.
+- **Real-Time 3D WebGL2 Audio-Reactive Concert Stage**
+  - Dedicated **3D Stage** performance workspace powered by pure WebGL2 shaders reacting in real time to live `AnalyserNode` bass, mid, treble, waveform, and stereo peak metrics.
+  - Three selectable visual themes: **Cyber Grid** (`cyberGrid`), **Aurora Tunnel** (`auroraTunnel`), and **Prism Pulse** (`prismPulse`).
+- **Interactive 8-Pad Diatonic Chord Pad & Algorithmic Arpeggiator**
+  - Scale-locked 8-pad diatonic chord controller (`ChordPadPanel`) with live polyphonic auditioning and one-click chord stamping onto the Piano Roll.
+  - Per-track algorithmic arpeggiator (`ArpConfig`) featuring `Up`, `Down`, `UpDown`, and `Random` patterns, `1/16`, `1/8`, and `1/4` rates, `1..3` octave spans, and adjustable gate lengths synchronized across real-time playback and offline WAV/MIDI rendering.
+- **12 Built-In Studio Songs (6 New v2.0 Flagship Presets)**
+  - Doubled the built-in song library from 6 to **12** complete multi-track studio productions by adding `neon-vaporwave`, `deep-house-groove`, `cinematic-orchestral`, `liquid-dnb`, `retro-funk-boogie`, and `winter-music-box`, complete with curated arrangements.
+- **Headless CLI v2.0.0 (`cli/index.ts`)**
+  - Bumped CLI version banner to `2.0.0` and added `--version` / `-v`.
+  - Added `--arrange` flag to both `render-wav` and `export-midi` to bounce full multi-section song arrangements headlessly.
+  - Extended `inspect` and `presets` (text and `--json`) to report arrangement section counts, total arranged bars, per-section timelines, and active track arpeggiators.
+
+### Changed
+
+- Extended `SongProject` schema to `version: 1 | 2` with full backward compatibility for existing v1.0 `.pulseweave.json` projects and `#pw=` share links, plus validation for `arrangement` and `arp` fields.
+- Expanded Studio navigation and documentation (`README.md`, `docs/ARCHITECTURE.md`) for **PulseWeave v2.0.0 Flagship Edition**, including Arrange and 3D Stage workspace previews.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

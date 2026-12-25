@@ -1,16 +1,19 @@
-import React, { useCallback, useEffect, useRef } from 'react';
-import { LayoutGrid, Sliders, RadioTower } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import { LayoutGrid, Layers, RadioTower, Sliders, Sparkles } from 'lucide-react';
 import { RealtimeAudioEngine } from '@/audio/RealtimeAudioEngine';
 import { canRedo, canUndo } from '@/core/history';
 import { PRESETS } from '@/core/presets';
 import { NOTE_NAMES, SCALE_LABELS, type AudioAnalysisData } from '@/core/types';
-import { useDawStore, type StudioTab } from '@/store/useDawStore';
+import { getEffectiveArrangement, useDawStore, type StudioTab } from '@/store/useDawStore';
 import { TopBar } from '@/components/TopBar';
 import { VisualizerBar } from '@/components/VisualizerBar';
 import { PianoRoll } from '@/components/PianoRoll';
 import { DrumSequencer } from '@/components/DrumSequencer';
+import { ArrangementTimeline } from '@/components/ArrangementTimeline';
 import { SynthRack } from '@/components/SynthRack';
 import { MixerConsole } from '@/components/MixerConsole';
+import { StageView } from '@/components/StageView';
+import { ChordPadPanel } from '@/components/ChordPadPanel';
 import { PianoKeyboard } from '@/components/PianoKeyboard';
 import { ExportModal } from '@/components/ExportModal';
 import { ShortcutsModal } from '@/components/ShortcutsModal';
@@ -41,8 +44,10 @@ const EMPTY_ANALYSIS: AudioAnalysisData = {
 
 const TABS: Array<{ id: StudioTab; label: string; hint: string; Icon: React.FC<{ className?: string }> }> = [
   { id: 'sequencer', label: 'Sequencer', hint: '1', Icon: LayoutGrid },
-  { id: 'synth', label: 'Synth Rack', hint: '2', Icon: RadioTower },
-  { id: 'mixer', label: 'Mixer & FX', hint: '3', Icon: Sliders },
+  { id: 'arrange', label: 'Arrange', hint: '2', Icon: Layers },
+  { id: 'synth', label: 'Synth Rack', hint: '3', Icon: RadioTower },
+  { id: 'mixer', label: 'Mixer & FX', hint: '4', Icon: Sliders },
+  { id: 'stage', label: '3D Stage', hint: '5', Icon: Sparkles },
 ];
 
 export const App: React.FC = () => {
@@ -58,6 +63,10 @@ export const App: React.FC = () => {
   const exportOpen = useDawStore((s) => s.exportOpen);
   const shortcutsOpen = useDawStore((s) => s.shortcutsOpen);
   const toasts = useDawStore((s) => s.toasts);
+  const arrangementMode = useDawStore((s) => s.arrangementMode);
+  const activeSectionIndex = useDawStore((s) => s.activeSectionIndex);
+  const stageTheme = useDawStore((s) => s.stageTheme);
+  const chordPadOpen = useDawStore((s) => s.chordPadOpen);
 
   const loadPreset = useDawStore((s) => s.loadPreset);
   const importProject = useDawStore((s) => s.importProject);
@@ -79,9 +88,20 @@ export const App: React.FC = () => {
   const clearDrumTrack = useDawStore((s) => s.clearDrumTrack);
   const applyEuclideanDrums = useDawStore((s) => s.applyEuclideanDrums);
   const updateSynthPatch = useDawStore((s) => s.updateSynthPatch);
+  const updateTrackArp = useDawStore((s) => s.updateTrackArp);
   const updateTrackMixer = useDawStore((s) => s.updateTrackMixer);
   const updateDrumTrack = useDawStore((s) => s.updateDrumTrack);
   const updateFx = useDawStore((s) => s.updateFx);
+  const setArrangementMode = useDawStore((s) => s.setArrangementMode);
+  const setActiveSectionIndex = useDawStore((s) => s.setActiveSectionIndex);
+  const setStageTheme = useDawStore((s) => s.setStageTheme);
+  const setChordPadOpen = useDawStore((s) => s.setChordPadOpen);
+  const addSection = useDawStore((s) => s.addSection);
+  const duplicateSection = useDawStore((s) => s.duplicateSection);
+  const deleteSection = useDawStore((s) => s.deleteSection);
+  const updateSection = useDawStore((s) => s.updateSection);
+  const toggleSectionTrack = useDawStore((s) => s.toggleSectionTrack);
+  const stampChordToSequencer = useDawStore((s) => s.stampChordToSequencer);
   const undo = useDawStore((s) => s.undo);
   const redo = useDawStore((s) => s.redo);
   const shareLink = useDawStore((s) => s.shareLink);
@@ -99,12 +119,20 @@ export const App: React.FC = () => {
   selectedTrackRef.current = selectedTrack;
   octaveRef.current = octave;
 
+  const effectiveSections = useMemo(() => getEffectiveArrangement(project), [project]);
+  const activeSection = effectiveSections[activeSectionIndex] ?? effectiveSections[0];
+
   // Instantiate audio engine once
   useEffect(() => {
     const engine = new RealtimeAudioEngine();
-    engine.setProject(useDawStore.getState().project);
+    const initial = useDawStore.getState();
+    engine.setProject(initial.project);
+    engine.setArrangementMode(initial.arrangementMode);
     engine.setOnStepChange((step) => {
       useDawStore.getState().setCurrentStep(step);
+    });
+    engine.setOnSectionChange((sectionIndex) => {
+      useDawStore.getState().setActiveSectionIndex(sectionIndex);
     });
     engineRef.current = engine;
     return () => {
@@ -117,6 +145,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     engineRef.current?.setProject(project);
   }, [project]);
+
+  // Keep engine synced with arrangement playback mode
+  useEffect(() => {
+    engineRef.current?.setArrangementMode(arrangementMode);
+  }, [arrangementMode]);
 
   const handleTogglePlay = useCallback(async () => {
     const engine = engineRef.current;
@@ -152,6 +185,43 @@ export const App: React.FC = () => {
       setLiveNoteState(pitch, false);
     },
     [setLiveNoteState],
+  );
+
+  const handleLiveChordOn = useCallback(
+    (pitches: number[], trackIdOverride?: string) => {
+      const tid = trackIdOverride ?? selectedTrackRef.current?.id;
+      if (!tid || pitches.length === 0) return;
+      engineRef.current?.triggerChord(tid, pitches, 0.85);
+      for (const pitch of pitches) {
+        setLiveNoteState(pitch, true);
+      }
+    },
+    [setLiveNoteState],
+  );
+
+  const handleLiveChordOff = useCallback(
+    (pitches: number[], trackIdOverride?: string) => {
+      const tid = trackIdOverride ?? selectedTrackRef.current?.id;
+      if (!tid || pitches.length === 0) return;
+      engineRef.current?.releaseChord(tid, pitches);
+      for (const pitch of pitches) {
+        setLiveNoteState(pitch, false);
+      }
+    },
+    [setLiveNoteState],
+  );
+
+  const handleStampChord = useCallback(
+    (pitches: number[]) => {
+      const tid = selectedTrackRef.current?.id;
+      if (!tid || pitches.length === 0) return;
+      stampChordToSequencer(tid, pitches);
+      engineRef.current?.triggerChord(tid, pitches, 0.72);
+      window.setTimeout(() => {
+        engineRef.current?.releaseChord(tid, pitches);
+      }, 260);
+    },
+    [stampChordToSequencer],
   );
 
   const handlePreviewNote = useCallback((trackId: string, pitch: number) => {
@@ -209,11 +279,23 @@ export const App: React.FC = () => {
         return;
       }
       if (e.key === '2') {
-        setActiveTab('synth');
+        setActiveTab('arrange');
         return;
       }
       if (e.key === '3') {
+        setActiveTab('synth');
+        return;
+      }
+      if (e.key === '4') {
         setActiveTab('mixer');
+        return;
+      }
+      if (e.key === '5') {
+        setActiveTab('stage');
+        return;
+      }
+      if (e.code === 'KeyC' && !e.repeat) {
+        setChordPadOpen(!useDawStore.getState().chordPadOpen);
         return;
       }
       if (e.code === 'KeyZ') {
@@ -256,7 +338,18 @@ export const App: React.FC = () => {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [handleTogglePlay, handleLiveNoteOn, handleLiveNoteOff, setActiveTab, setOctave, setExportOpen, setShortcutsOpen, undo, redo]);
+  }, [
+    handleTogglePlay,
+    handleLiveNoteOn,
+    handleLiveNoteOff,
+    setActiveTab,
+    setChordPadOpen,
+    setOctave,
+    setExportOpen,
+    setShortcutsOpen,
+    undo,
+    redo,
+  ]);
 
   const activeColor = selectedTrack?.color ?? '#38bdf8';
   const totalNotes = project.synthTracks.reduce((acc, t) => acc + t.notes.length, 0);
@@ -275,6 +368,9 @@ export const App: React.FC = () => {
         totalSteps={project.totalSteps}
         canUndo={canUndo(history)}
         canRedo={canRedo(history)}
+        arrangementMode={arrangementMode}
+        activeSectionName={activeSection?.name}
+        chordPadOpen={chordPadOpen}
         onLoadPreset={loadPreset}
         onTogglePlay={() => void handleTogglePlay()}
         onBpmChange={setBpm}
@@ -284,6 +380,8 @@ export const App: React.FC = () => {
         onShare={shareLink}
         onOpenExport={() => setExportOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onToggleChordPad={() => setChordPadOpen(!chordPadOpen)}
+        onOpenArrange={() => setActiveTab('arrange')}
       />
 
       {/* 88px Hardware Visualizer Strip */}
@@ -293,26 +391,33 @@ export const App: React.FC = () => {
         trackColor={activeColor}
       />
 
-      {/* Main Tab Switcher Bar */}
+      {/* Main 5-Tab Studio Switcher Bar */}
       <nav
         aria-label="Studio modules"
-        className="flex h-[38px] shrink-0 items-center justify-between border-b border-slate-800/85 bg-[#0a0e16] px-3"
+        className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-slate-800/85 bg-[#0a0e16] px-3"
       >
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 overflow-x-auto">
           {TABS.map(({ id, label, hint, Icon }) => {
             const active = activeTab === id;
+            const isStageTab = id === 'stage';
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`flex h-7 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-all cursor-pointer ${
+                className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-all cursor-pointer ${
                   active
-                    ? 'border-sky-400/55 bg-sky-500/15 text-sky-100 shadow-[0_0_12px_rgba(56,189,248,0.14)]'
+                    ? isStageTab
+                      ? 'border-violet-400/65 bg-violet-500/20 text-violet-100 shadow-[0_0_14px_rgba(167,139,250,0.2)]'
+                      : 'border-sky-400/55 bg-sky-500/15 text-sky-100 shadow-[0_0_12px_rgba(56,189,248,0.14)]'
                     : 'border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
                 }`}
               >
-                <Icon className={`h-3.5 w-3.5 ${active ? 'text-sky-400' : 'text-slate-500'}`} />
+                <Icon
+                  className={`h-3.5 w-3.5 ${
+                    active ? (isStageTab ? 'text-violet-300' : 'text-sky-400') : 'text-slate-500'
+                  }`}
+                />
                 <span>{label}</span>
                 <kbd className="ml-0.5 hidden sm:inline rounded bg-slate-800/90 px-1 py-[1px] font-mono text-[8.5px] text-slate-400">
                   {hint}
@@ -322,12 +427,14 @@ export const App: React.FC = () => {
           })}
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-[10px] text-slate-400">
-          <span className="hidden md:inline text-slate-500">{project.name}</span>
+        <div className="flex items-center gap-2.5 shrink-0 font-mono text-[10px] text-slate-400">
+          <span className="hidden lg:inline text-slate-500 max-w-[180px] truncate">
+            {project.name}
+          </span>
           <span className="rounded border border-slate-800 bg-[#0e131e] px-2 py-0.5 text-slate-300">
             {NOTE_NAMES[project.rootNote]} {SCALE_LABELS[project.scale]}
           </span>
-          <span className="hidden sm:inline text-slate-500 tabular-nums">
+          <span className="hidden md:inline text-slate-500 tabular-nums">
             {totalNotes} notes · {project.totalSteps} steps
           </span>
         </div>
@@ -368,12 +475,34 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {activeTab === 'arrange' && (
+          <ArrangementTimeline
+            sections={effectiveSections}
+            synthTracks={project.synthTracks}
+            drumTracks={project.drumTracks}
+            bpm={project.bpm}
+            totalSteps={project.totalSteps}
+            arrangementMode={arrangementMode}
+            activeSectionIndex={activeSectionIndex}
+            currentStep={currentStep}
+            isPlaying={isPlaying}
+            onSetArrangementMode={setArrangementMode}
+            onSelectSection={setActiveSectionIndex}
+            onAddSection={addSection}
+            onDuplicateSection={duplicateSection}
+            onDeleteSection={deleteSection}
+            onUpdateSection={updateSection}
+            onToggleSectionTrack={toggleSectionTrack}
+          />
+        )}
+
         {activeTab === 'synth' && (
           <SynthRack
             tracks={project.synthTracks}
             selectedTrackId={selectedTrack?.id ?? ''}
             onSelectTrack={setSelectedTrackId}
             onUpdatePatch={updateSynthPatch}
+            onUpdateArp={updateTrackArp}
             onAuditionNote={handlePreviewNote}
           />
         )}
@@ -390,7 +519,45 @@ export const App: React.FC = () => {
             onUpdateFx={updateFx}
           />
         )}
+
+        {activeTab === 'stage' && (
+          <StageView
+            projectName={project.name}
+            bpm={project.bpm}
+            rootNote={project.rootNote}
+            scale={project.scale}
+            octave={octave}
+            trackName={selectedTrack?.name ?? 'Synth'}
+            trackColor={activeColor}
+            isPlaying={isPlaying}
+            arrangementMode={arrangementMode}
+            activeSectionName={activeSection?.name}
+            stageTheme={stageTheme}
+            getAnalysisData={getAnalysisData}
+            onStageThemeChange={setStageTheme}
+            onTogglePlay={() => void handleTogglePlay()}
+            onChordDown={(pitches) => handleLiveChordOn(pitches)}
+            onChordUp={(pitches) => handleLiveChordOff(pitches)}
+            onStampChord={handleStampChord}
+          />
+        )}
       </main>
+
+      {/* Collapsible Diatonic Chord Pad Dock (mounted right above PianoKeyboard) */}
+      {chordPadOpen && activeTab !== 'stage' && (
+        <ChordPadPanel
+          rootNote={project.rootNote}
+          scale={project.scale}
+          octave={octave}
+          trackName={selectedTrack?.name ?? 'Synth'}
+          trackColor={activeColor}
+          variant="dock"
+          onChordDown={(pitches) => handleLiveChordOn(pitches)}
+          onChordUp={(pitches) => handleLiveChordOff(pitches)}
+          onStampChord={handleStampChord}
+          onClose={() => setChordPadOpen(false)}
+        />
+      )}
 
       {/* Bottom 2-Octave Live Keyboard */}
       <PianoKeyboard
@@ -407,6 +574,7 @@ export const App: React.FC = () => {
       <ExportModal
         open={exportOpen}
         project={project}
+        defaultArrangementMode={arrangementMode}
         onClose={() => setExportOpen(false)}
         onImportProject={importProject}
         onNotify={addToast}

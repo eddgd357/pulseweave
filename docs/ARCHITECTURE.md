@@ -1,40 +1,44 @@
-# PulseWeave Architecture Guide
+# PulseWeave v2.0.0 Architecture Guide
 
-This document describes the DSP mathematics, scheduling architecture, binary export formats, and engineering boundaries behind PulseWeave.
+This document describes the DSP mathematics, multi-section song arrangement engine, algorithmic arpeggiator, real-time WebGL2 audio-reactive stage, binary export formats, and engineering boundaries behind **PulseWeave v2.0.0 Flagship Edition**.
 
 ## 1. Layered System Topology
 
-PulseWeave enforces a strict dependency boundary so the exact same synthesis engine runs inside modern web browsers, automated Vitest suites, and the standalone zero-dependency Node.js CLI:
+PulseWeave enforces a strict dependency boundary so the exact same synthesis, arpeggiation, and arrangement engine runs inside modern web browsers, automated Vitest suites, and the standalone zero-dependency Node.js CLI:
 
 ```
-┌────────────────────────────────────────────────────────────────┐
-│                  Presentation & Interaction                    │
-│   src/components/ (React 19 + Canvas + Lucide)   src/store/    │
-└───────────────────────────────┬────────────────────────────────┘
-                                │ state & actions
-┌───────────────────────────────▼────────────────────────────────┐
-│                     Real-Time Audio Bridge                     │
-│  src/audio/ (Web Audio AudioContext, lookahead scheduler, FFT) │
-└───────────────────────────────┬────────────────────────────────┘
-                                │ imports pure TS
-┌───────────────────────────────▼────────────────────────────────┐
-│              Pure TypeScript Core (Zero Runtime Deps)          │
-│  src/core/types.ts          src/core/validator.ts              │
-│  src/core/presets.ts        src/core/serialization.ts          │
-│  src/core/dsp/*             src/core/export/*                  │
-└───────────────────────────────▲────────────────────────────────┘
-                                │ relative CJS imports
-┌───────────────────────────────┴────────────────────────────────┐
-│                Standalone Headless CLI (Node.js)               │
-│  cli/index.ts  (only node:fs, node:path, node:process)         │
-└────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────┐
+│                     Presentation & Performance UI                      │
+│   src/components/ (React 19 + Canvas + WebGL2 Stage + Lucide)          │
+│   Workspaces: Sequencer | Arrange | Synth Rack | Mixer & FX | 3D Stage │
+│   Performance: Live Keyboard + 8-Pad Diatonic Chord Pad   src/store/   │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │ state & actions
+┌───────────────────────────────────▼────────────────────────────────────┐
+│                    Real-Time Audio & Visual Bridge                     │
+│  src/audio/ (Web Audio lookahead scheduler, Web MIDI, FFT Analyser)    │
+│  WebGL2 3D Stage (60 FPS audio-reactive shaders from AnalyserNode)     │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │ imports pure TS
+┌───────────────────────────────────▼────────────────────────────────────┐
+│                Pure TypeScript Core (Zero Runtime Deps)                │
+│  src/core/types.ts            src/core/validator.ts                    │
+│  src/core/presets/ (12 songs) src/core/serialization.ts                │
+│  src/core/theory.ts           src/core/history.ts                      │
+│  src/core/dsp/*               src/core/export/*                        │
+└───────────────────────────────────▲────────────────────────────────────┘
+                                    │ relative CJS imports
+┌───────────────────────────────────┴────────────────────────────────────┐
+│                  Standalone Headless CLI (Node.js)                     │
+│  cli/index.ts v2.0.0  (only node:fs, node:path, node:process)          │
+└────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Design Invariants
 
-- **`src/core/` has zero DOM, React, or Web Audio dependencies.** Every DSP processor operates strictly on primitive numbers and typed arrays (`Float32Array`, `Uint8Array`).
-- **Single source of truth for schema types.** `src/core/types.ts` defines `SongProject`, `SynthPatch`, `DrumTrack`, `FxRackConfig`, `RenderResult`, and `ValidationDiagnostic`.
-- **Deterministic offline rendering.** Given identical project data, bar count, and sample rate, the offline renderer generates reproducible stereo PCM buffers across machines and Node versions.
+- **`src/core/` has zero DOM, React, WebGL, or Web Audio dependencies.** Every DSP processor, arpeggiator expander, arrangement unroller, and binary encoder operates strictly on primitive numbers and typed arrays (`Float32Array`, `Uint8Array`).
+- **Single source of truth for schema types.** `src/core/types.ts` defines `SongProject` (`version: 1 | 2`), `SongSection`, `ArpConfig`, `StageVisualTheme`, `SynthPatch`, `DrumTrack`, `FxRackConfig`, `RenderResult`, and `ValidationDiagnostic`.
+- **Deterministic offline rendering.** Given identical project data, sample rate, and loop/arrangement options, the offline renderer generates bit-for-bit reproducible stereo PCM buffers across machines and Node versions.
 - **Zero-dependency CLI compilation.** `tsconfig.cli.json` compiles `cli/` and `src/core/` to CommonJS in `dist-cli/` using only Node.js built-ins.
 
 ---
@@ -66,14 +70,14 @@ v^2 + v + v + 1, & t > 1 - dt \quad \text{where } v = \dfrac{t - 1}{dt} \\
 | `triangle` | $4p - 1$ for $p < 0.5$, else $3 - 4p$ | Smooth piece-wise linear odd-harmonic roll-off ($1/n^2$) |
 | `supersaw` | Weighted sum of 5 detuned PolyBLEP saw voices | Ratios `[0.986, 0.993, 1.0, 1.007, 1.014]`, phase offsets `[0.0, 0.19, 0.43, 0.67, 0.89]`, gains `[0.16, 0.21, 0.26, 0.21, 0.16]` |
 
-Noise layers and drum synthesis use a deterministic **Mulberry32 PRNG** (`createRng(seed)`), ensuring bit-for-bit reproducible offline renders across runs and platforms.
+Noise layers, drum synthesis, and offline random arpeggiation use a deterministic **Mulberry32 PRNG** (`createRng(seed)`), ensuring bit-for-bit reproducible offline renders across runs and platforms.
 
 Each synthesizer voice combines:
 
 1. **Oscillator 1** (primary pitch + optional FM phase modulation from Oscillator 2 scaled by `fmIndex`).
 2. **Oscillator 2** (coarse offset `osc2Semitones` in `[-24, 24]`, fine detune `osc2DetuneCents` in `[-100, 100]`).
 3. **Sub-oscillator** (sine wave one octave below Oscillator 1, mixed by `subLevel`).
-4. **White noise layer** (deterministic PRNG or uniform bipolar noise mixed by `noiseLevel` for breath, grit, and transients).
+4. **White noise layer** (deterministic PRNG noise mixed by `noiseLevel` for breath, grit, and transients).
 5. **Crossfade mix** between Oscillator 1 and Oscillator 2 controlled by `oscMix`.
 
 ---
@@ -101,14 +105,14 @@ With angular frequency $\omega_0 = \frac{2\pi f_c}{f_s}$ and bandwidth helper $\
 - **Notch:** $b_0 = 1$, $b_1 = -2\cos\omega_0$, $b_2 = 1$
 - **Shared denominator:** $a_0 = 1 + \alpha$, $a_1 = -2\cos\omega_0$, $a_2 = 1 - \alpha$
 
-### Stability Safeguards
+### Stability Safeguards & Section Dynamics
 
 Recursive filters can diverge if coefficients approach Nyquist or DC, or if `NaN` values enter the delay state:
 
 1. **Frequency clamping:** Cutoff $f_c$ is clamped strictly inside $[20\text{ Hz}, 0.45 f_s]$ before computing $\omega_0$, keeping poles comfortably inside the unit circle.
 2. **Resonance clamping:** $Q$ is bounded to $[0.5, 18]$ (with patch defaults in `[0.5, 14]`) so $\alpha$ remains strictly positive and self-oscillation cannot blow up floating-point amplitude.
 3. **Coefficient normalization & denormal flushing:** Denominator $a_0$ is guarded against zero; non-finite outputs reset delay states `z1`/`z2` to `0`, and magnitudes below `1e-18` flush to `0` to keep long reverb/filter tails fast.
-4. **Modulation headroom:** Filter envelope offset (`filterEnvAmount` in `[-4000, 8000]` Hz) and LFO cutoff modulation are summed and re-clamped on every update interval before coefficient recalculation.
+4. **Modulation headroom & arrangement `filterScale`:** Base cutoff multiplied by the active section's optional `filterScale` (`0.4..1.3`), plus `filterEnvAmount` (`[-4000, 8000]` Hz) and LFO cutoff modulation, are summed and re-clamped on every update interval before coefficient recalculation.
 
 ---
 
@@ -135,7 +139,7 @@ Level
 
 - **LFO (`0.1..20` Hz):** Supports `sine`, `triangle`, `saw`, and `square` waveforms routed to `none`, `cutoff` (filter sweep), `pitch` (vibrato), or `amp` (tremolo) scaled by `lfoDepth`.
 - **Portamento (`glide` in `0..0.3` s):** Smoothly slews oscillator frequency between consecutive pitches using a one-pole exponential glide coefficient computed from `sampleRate` and `glide`.
-- **Velocity Scaling:** Note velocity (`0.05..1.0`) scales voice output linearly (or musically curved) so accented steps breathe naturally alongside ghost notes.
+- **Velocity Scaling:** Note velocity (`0.05..1.0`) scales voice output so accented steps breathe naturally alongside ghost notes.
 
 ---
 
@@ -154,7 +158,73 @@ Every drum hit applies a `2.5 ms` end fade to prevent truncation clicks. Because
 
 ---
 
-## 6. Master FX Rack
+## 6. Algorithmic Arpeggiator & 8-Pad Diatonic Chord Pad
+
+PulseWeave v2.0 introduces two tightly integrated musical composition tools built directly on `src/core/theory.ts`:
+
+### Per-Track Algorithmic Arpeggiator (`src/core/arpeggiator.ts`)
+
+Each `SynthTrack` supports an optional `arp` (`ArpConfig`) configuration expanded via `expandTrackNotes(track, totalSteps)`:
+
+```ts
+interface ArpConfig {
+  mode: 'off' | 'up' | 'down' | 'upDown' | 'random';
+  rateSteps: number; // 1 = 1/16, 2 = 1/8, 4 = 1/4
+  octaves: number;   // 1..3 octave span
+  gate: number;      // 0.2..1.0 gate length fraction
+}
+```
+
+- **Note expansion:** When `mode !== 'off'`, `expandTrackNotes()` collects all chord pitches held at each quantized `rateSteps` boundary, expands them upward by `octaves` octaves (`+12`, `+24` semitones, clamped within MIDI `[24, 108]`), and emits stepped notes trimmed to `min(rateSteps * gate, remainingChordSpan)`.
+- **Traversal patterns:**
+  - `up`: Ascending pitch order cycling cleanly from lowest to highest.
+  - `down`: Descending pitch order from highest to lowest.
+  - `upDown`: Ping-pong palindrome traversal without repeating turnaround peaks.
+  - `random`: Deterministic FNV-1a-seeded Mulberry32 selection (`computeArpSeed`) avoiding immediate consecutive pitch repeats so CLI WAV/MIDI exports remain bit-for-bit reproducible.
+- **Full pipeline parity:** Arpeggiated tracks expand consistently across live Web Audio playback, offline WAV rendering, and SMF Type-1 MIDI export.
+
+### Interactive 8-Pad Diatonic Chord Pad (`ChordPadPanel`)
+
+- Derives 8 playable scale-locked chord pads — seven diatonic triads (`I` through `VII` with automatic major, minor, diminished, augmented, and suspended quality labeling) plus a tonic seventh chord pad (`I7` / `i7`) — dynamically adapted to the active `rootNote` and `scale` across all 10 built-in scales via `buildChord()` in `src/core/theory.ts`.
+- Supports instant live polyphonic auditioning through `RealtimeAudioEngine` and one-click **stamp-to-sequencer** placement (`stampChordToSequencer`) into the selected synth track's piano roll.
+- Pairing stamped chords with a track's arpeggiator lets composers sketch harmonic progressions and rhythmic arps in seconds.
+
+---
+
+## 7. Multi-Section Song Arrangement Timeline
+
+While PulseWeave's core pattern grid holds 16 to 128 sixteenth-note steps (1 to 8 bars), **v2.0.0** layers a full **Song Arrangement Timeline** (`SongProject.arrangement?: SongSection[]`) on top of the pattern without duplicating note data:
+
+```ts
+interface SongSection {
+  id: string;
+  name: string;                    // e.g. Intro, Verse, Chorus / Drop, Bridge, Outro
+  color: string;
+  repeats: number;                 // 1..4 pattern loops per section
+  activeSynthTrackIds: string[];   // Enabled synth stems in this section
+  activeDrumTrackIds: DrumVoiceId[]; // Enabled drum stems in this section
+  filterScale?: number;            // Optional cutoff multiplier (0.4..1.3) for section dynamics
+}
+```
+
+### Section Expansion Math
+
+Given a pattern of length $B_{\text{pattern}} = \text{totalSteps} / 16$ bars and an arrangement of $M$ sections:
+
+```math
+B_{\text{total}} = \sum_{k=0}^{M-1} \text{repeats}_k \cdot B_{\text{pattern}}
+```
+
+During **Song Arrangement Mode** (browser studio `arrangementMode = true`, or CLI/export `{ useArrangement: true }`):
+
+1. **Stem gating:** Only synth tracks listed in `activeSynthTrackIds` and drum channels listed in `activeDrumTrackIds` trigger new events during that section (still respecting global mixer mute/solo overrides).
+2. **Dynamic brightness (`filterScale`):** Each section's optional `filterScale` scales synth filter cutoffs smoothly (e.g., `0.68x` on `Intro`, `1.15x` on `Chorus / Drop`, `0.58x` on `Outro`) for musical build-ups and breakdowns.
+3. **Seamless FX continuity:** In offline WAV rendering, all sections render onto a single continuous stereo timeline so ping-pong delay repeats and Schroeder reverb tails decay naturally across section transitions rather than cutting off between blocks.
+4. **Full-arrangement MIDI export:** `exportProjectToMidi(project, { useArrangement: true })` unrolls all sections and repeats chronologically across ticks, preserving channel assignments, swing timing, and tempo metadata.
+
+---
+
+## 8. Master FX Rack
 
 All synth and drum channels sum through equal-power stereo panning ($\text{pan} \in [-1, +1]$) onto the stereo mix bus and auxiliary effect sends:
 
@@ -172,7 +242,7 @@ Drum Tracks  ──┬── (dry, gain + pan) ───────────
   ```math
   T_{\text{delay}} = \text{delayTimeSteps} \times \frac{60}{\text{BPM} \times 4}
   ```
-- Left and right delay lines cross-feed each other through one-pole low-pass damping filters (default `3600 Hz`) scaled by `delayFeedback` (clamped to `[0, 0.85]`) to prevent runaway oscillation and keep repeats warm. Buffer capacity supports up to `2.5 s`.
+- Left and right delay lines cross-feed each other through one-pole low-pass damping filters scaled by `delayFeedback` (clamped to `[0, 0.85]`) to prevent runaway oscillation and keep repeats warm. Buffer capacity supports up to `2.5 s`.
 
 ### Schroeder Algorithmic Reverb
 
@@ -195,33 +265,54 @@ Drum Tracks  ──┬── (dry, gain + pan) ───────────
 
 ---
 
-## 7. Real-Time Web Audio Lookahead Scheduler
+## 9. Real-Time Web Audio Lookahead Scheduler
 
 Browser main-thread timers (`setTimeout` / `setInterval`) experience jitter under UI layout and garbage collection pauses. PulseWeave avoids audible timing drift using the standard **lookahead scheduling pattern**:
 
 1. A lightweight JS timer wakes every `25 ms` (`SCHEDULER_INTERVAL_MS`) solely to inspect `audioContext.currentTime`.
 2. Any 16th-note step whose scheduled audio timestamp falls within `[currentTime, currentTime + 100 ms]` (`SCHEDULE_AHEAD_SEC = 0.1`) is immediately queued onto Web Audio's sample-accurate hardware audio clock (with `MAX_ACTIVE_VOICES = 48`).
-3. **Swing calculation:** Odd 16th-note steps (steps `1, 3, 5, ...` zero-indexed) are delayed proportionally by `swing` (`0..0.5`) using a musical triplet factor (`0.66`):
+3. **Arrangement progression:** When `arrangementMode` is enabled, the scheduler tracks section repeats and automatically advances `activeSectionIndex` at pattern loop wrap points, gating synth/drum stems and scaling filter brightness per section.
+4. **Swing calculation:** Odd 16th-note steps (steps `1, 3, 5, ...` zero-indexed) are delayed proportionally by `swing` (`0..0.5`) using a musical triplet factor (`0.66`):
    ```math
    \Delta t_{\text{swing}} = \text{stepDuration} \times (\text{swing} \times 0.66)
    ```
-4. **Live visualization:** An `AnalyserNode` (`fftSize = 256`) supplies `256`-sample time-domain waveform floats and `64`-bin spectrum data for the oscilloscope and spectrum analyzer without blocking the synthesis thread. Optional **Web MIDI** input hooks allow hardware MIDI controllers to audition live voices.
+5. **Live visualization & MIDI:** An `AnalyserNode` (`fftSize = 256`) supplies `256`-sample time-domain waveform floats, `64`-bin FFT spectrum data, and stereo peaks for both the top oscilloscope/spectrum bar and the 3D WebGL2 Concert Stage. Optional **Web MIDI** input hooks allow hardware MIDI controllers to audition live voices.
 
 ---
 
-## 8. Offline Stereo Renderer & Metering
+## 10. Real-Time 3D WebGL2 Audio-Reactive Concert Stage
+
+The **3D Stage** workspace (`src/renderer/StageWebGL2Visualizer.ts`, `StageVisualTheme`) turns any composition into a 60 FPS GPU-accelerated audiovisual performance with zero external 3D libraries:
+
+- **Shader pipeline:** Full-screen GLSL ES 3.00 vertex/fragment programs rendered via a single vertex-bufferless fullscreen triangle (`gl_VertexID`) with ACES filmic tone mapping (`acesToneMap`) on a device-pixel-ratio-aware `<canvas>`, falling back gracefully if WebGL2 is unavailable.
+- **Audio feature extraction:** Each animation frame polls `RealtimeAudioEngine.getAnalysisData()` (completely non-blocking) and feeds smoothed shader uniforms (`uResolution`, `uTime`, `uFlow`, `uBass`, `uMid`, `uTreble`, `uLevel`):
+  - **Sub/Bass energy (`uBass`)** driving sun/geometry scale, horizon pulses, and bass displacement.
+  - **Mid energy (`uMid`)** driving harmonic ribbon glow, subtle camera roll, and structural intensity.
+  - **High/Treble energy (`uTreble`)** driving starfield/sparkle shimmer and edge highlights.
+  - **Overall level & flow (`uLevel`, `uFlow`)** synchronizing continuous motion and visual intensity to playback energy.
+- **Three built-in visual themes:**
+  1. **Cyber Grid (`cyberGrid`)** — Synthwave perspective neon grid, procedural mountain canyon silhouettes, glowing sunset orb, and audio-pulsed scanlines.
+  2. **Aurora Tunnel (`auroraTunnel`)** — Procedural volumetric light tunnel with polar harmonic ribbons flowing in sync with frequency bands.
+  3. **Prism Pulse (`prismPulse`)** — Geometric kaleidoscopic prism field and radiant chromatic rings reacting to transients and stereo energy.
+
+---
+
+## 11. Offline Stereo Renderer & Metering
 
 The headless renderer (`src/core/dsp/offlineRenderer.ts`) drives the exact same song data outside Web Audio to produce `RenderResult`:
 
-- Allocates `left` and `right` `Float32Array` buffers covering the requested bar count plus an FX tail (`0.9 s` when reverb or delay is enabled, otherwise `0.25 s`, with a `120 ms` fade-out so decays finish cleanly).
-- Runs note events, drum triggers, voice synthesis, send buses, and master FX synchronously at `44100` Hz or `48000` Hz.
+- Accepts `{ sampleRate?: number; bars?: number; useArrangement?: boolean }`.
+  - When `useArrangement: true` and `project.arrangement` has one or more sections, renders the complete multi-section timeline with stem gating and per-section `filterScale`.
+  - Otherwise renders the specified `bars` count (defaulting to `project.totalSteps / 16`).
+- Allocates `left` and `right` `Float32Array` buffers covering the rendered duration plus an FX tail (`0.9 s` when reverb or delay is enabled, otherwise `0.25 s`, with a `120 ms` fade-out so decays finish cleanly).
+- Runs note events (including arpeggiated expansions), drum triggers, voice synthesis, send buses, and master FX synchronously at `44100` Hz or `48000` Hz.
 - Computes post-render diagnostics directly over the stereo buffer:
   - **Peak linear & dBFS:** $\text{peakDb} = 20 \log_{10}(\max(\text{peakLinear}, \epsilon))$
   - **RMS dBFS:** $\text{rmsDb} = 20 \log_{10}\left(\sqrt{\frac{1}{2N}\sum_{n=0}^{N-1}(L[n]^2 + R[n]^2)}\right)$
 
 ---
 
-## 9. RIFF/WAVE Encoding & TPDF Dithering
+## 12. RIFF/WAVE Encoding & TPDF Dithering
 
 `src/core/export/wavEncoder.ts` serializes stereo `Float32Array` buffers into standard little-endian uncompressed PCM RIFF/WAVE files (`Uint8Array`).
 
@@ -254,7 +345,7 @@ Truncating continuous 32-bit floating-point audio directly to 16-bit or 24-bit i
 
 ---
 
-## 10. SMF Type-1 MIDI Export & VLQ Serialization
+## 13. SMF Type-1 MIDI Export & VLQ Serialization
 
 `src/core/export/midiExporter.ts` exports a multi-track **Standard MIDI File (SMF) Type-1** byte stream importable by Ableton Live, Logic Pro, FL Studio, Reaper, and Bitwig.
 
@@ -265,8 +356,9 @@ Truncating continuous 32-bit floating-point audio directly to 16-bit or 24-bit i
   ```math
   \mu\text{s/beat} = \text{round}\left(\frac{60{,}000{,}000}{\text{BPM}}\right)
   ```
-- **Synth tracks:** One dedicated `MTrk` chunk per synthesizer track on melodic MIDI channels (`0–8`, `10–15`, skipping channel 10), including initial CC 7 (volume) and CC 10 (pan) events plus swung note start/end ticks and velocities scaled into `[1, 127]`.
+- **Synth tracks:** One dedicated `MTrk` chunk per synthesizer track on melodic MIDI channels (`0–8`, `10–15`, skipping channel 10), including initial CC 7 (volume) and CC 10 (pan) events plus swung note start/end ticks (including arpeggiated notes) and velocities scaled into `[1, 127]`.
 - **Drum track:** Mapped to General MIDI percussion channel 10 (index `9`, status `0x99` / `0x89`) with key numbers `kick = 36`, `snare = 38`, `hihat = 42`, and `clap = 39`.
+- **Arrangement expansion (`{ useArrangement: true }`):** Unrolls each `SongSection` sequentially across its `repeats` loop count, emitting SMF Marker Meta Events (`FF 06`) on Track 0 at every section boundary and writing only section-active synth and drum tracks at cumulative tick offsets.
 - **End-of-track marker:** Every `MTrk` terminates cleanly with meta event `FF 2F 00`.
 
 ### Variable-Length Quantity (VLQ) Encoding
@@ -281,8 +373,8 @@ Events within each track are sorted chronologically by tick position (with note-
 
 ---
 
-## 11. Validation, Serialization & Security Boundaries
+## 14. Validation, Serialization & Security Boundaries
 
-- **Strict schema validation (`src/core/validator.ts`):** Checks project version (`1`), numeric bounds (BPM, swing, `totalSteps`, root note, ADSR timings, filter cutoff/Q, mixer gains, FX parameters), track structures, drum voice IDs, and note ranges, returning structured `{ severity: 'error' | 'warning', message, path? }` diagnostics.
-- **Safe JSON serialization (`src/core/serialization.ts`):** Reads and writes `.pulseweave.json` cleanly without executing dynamic code, rejecting malformed JSON or invalid project structures with clear errors.
-- **Headless CLI isolation (`cli/index.ts`):** Restricts imports strictly to Node built-ins (`node:fs`, `node:path`, `node:process`) and `../src/core/*`, returns deterministic exit codes (`0` ok, `1` validation/runtime error, `2` invalid CLI arguments), and supports machine-readable `--json` output across all operational commands.
+- **Strict schema validation (`src/core/validator.ts`):** Accepts both `version: 1` and `version: 2` projects for seamless backward compatibility. Validates numeric bounds (BPM, swing, `totalSteps`, root note, ADSR timings, filter cutoff/Q, mixer gains, FX parameters), optional per-track `arp` configurations (`ArpConfig`), optional multi-section `arrangement` definitions (`SongSection[]` repeats, track ID references, `filterScale`), track structures, drum voice IDs, and note ranges, returning structured `{ severity: 'error' | 'warning', message, path? }` diagnostics.
+- **Safe JSON & URL-hash serialization (`src/core/serialization.ts`):** Reads and writes `.pulseweave.json` and base64url `#pw=` share hashes cleanly without executing dynamic code, rejecting malformed JSON or invalid project structures with clear errors.
+- **Headless CLI isolation (`cli/index.ts`):** Restricts imports strictly to Node built-ins (`node:fs`, `node:path`, `node:process`) and `../src/core/*`, returns deterministic exit codes (`0` ok, `1` validation/runtime error, `2` invalid CLI arguments), supports `--arrange` full-song bounces on both `render-wav` and `export-midi`, inspects arrangement timelines, and supports machine-readable `--json` output across all operational commands.

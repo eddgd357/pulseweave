@@ -1,3 +1,4 @@
+import { expandTrackNotes } from '@/core/arpeggiator';
 import { synthesizeDrumHit } from '@/core/dsp/drums';
 import { midiToFreq } from '@/core/theory';
 import type {
@@ -6,6 +7,7 @@ import type {
   FxRackConfig,
   MidiNote,
   SongProject,
+  SongSection,
   SynthPatch,
   SynthTrack,
   Waveform,
@@ -49,7 +51,16 @@ interface ActiveVoice {
 
 interface ScheduledStepEvent {
   step: number;
+  sectionIndex: number;
   time: number;
+}
+
+interface ExpandedTrackNotesCacheEntry {
+  trackRef: SynthTrack;
+  notesRef: MidiNote[];
+  arpRef: SynthTrack['arp'];
+  totalSteps: number;
+  expanded: MidiNote[];
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -194,6 +205,7 @@ export class RealtimeAudioEngine {
   // Caches
   private drumBufferCache = new Map<string, AudioBuffer>();
   private pulseWaveCache = new Map<string, PeriodicWave>();
+  private expandedNotesCache = new Map<string, ExpandedTrackNotesCacheEntry>();
   private noiseBuffer: AudioBuffer | null = null;
 
   // Voices
@@ -210,6 +222,13 @@ export class RealtimeAudioEngine {
   private stepEvents: ScheduledStepEvent[] = [];
   private lastEmittedStep = -1;
   private onStepChange: ((step: number) => void) | null = null;
+
+  // Arrangement mode state
+  private arrangementMode = false;
+  private currentSectionIndex = 0;
+  private currentSectionRepeat = 0;
+  private lastEmittedSectionIndex = -1;
+  private onSectionChange: ((sectionIndex: number) => void) | null = null;
 
   // MIDI state
   private midiAccess: MIDIAccess | null = null;
@@ -232,6 +251,7 @@ export class RealtimeAudioEngine {
 
   public setProject(project: SongProject): void {
     this.project = project;
+    this.expandedNotesCache.clear();
     if (this.ctx && !this.disposed) {
       this.syncTrackBuses(this.ctx, project, false);
       this.applyFxConfig(this.ctx, project, false);
@@ -240,6 +260,22 @@ export class RealtimeAudioEngine {
 
   public setOnStepChange(cb: ((step: number) => void) | null): void {
     this.onStepChange = cb;
+  }
+
+  public setArrangementMode(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.arrangementMode === next) return;
+    this.arrangementMode = next;
+    this.currentSectionIndex = 0;
+    this.currentSectionRepeat = 0;
+    this.lastEmittedSectionIndex = -1;
+    if (next) {
+      this.onSectionChange?.(0);
+    }
+  }
+
+  public setOnSectionChange(cb: ((sectionIndex: number) => void) | null): void {
+    this.onSectionChange = cb;
   }
 
   public isPlaying(): boolean {
@@ -261,13 +297,17 @@ export class RealtimeAudioEngine {
 
     if (this.disposed || !this.project) return;
 
+    this.expandedNotesCache.clear();
     this.syncTrackBuses(ctx, this.project, true);
     this.applyFxConfig(ctx, this.project, true);
 
     this.playing = true;
     this.currentStep = 0;
+    this.currentSectionIndex = 0;
+    this.currentSectionRepeat = 0;
     this.stepEvents.length = 0;
     this.lastEmittedStep = -1;
+    this.lastEmittedSectionIndex = -1;
     this.nextNoteTime = ctx.currentTime + INITIAL_START_OFFSET_SEC;
 
     this.scheduleAhead();
@@ -292,7 +332,10 @@ export class RealtimeAudioEngine {
     this.playing = false;
     this.stepEvents.length = 0;
     this.currentStep = 0;
+    this.currentSectionIndex = 0;
+    this.currentSectionRepeat = 0;
     this.lastEmittedStep = -1;
+    this.lastEmittedSectionIndex = -1;
 
     if (this.ctx) {
       const now = this.ctx.currentTime;
@@ -304,6 +347,7 @@ export class RealtimeAudioEngine {
     }
 
     this.onStepChange?.(0);
+    this.onSectionChange?.(0);
   }
 
   public triggerLiveNote(trackId: string, midiPitch: number, velocity = 0.85): void {
@@ -352,6 +396,71 @@ export class RealtimeAudioEngine {
 
     this.liveVoices.delete(liveKey);
     this.releaseVoice(voice, this.ctx.currentTime);
+  }
+
+  public triggerChord(trackId: string, pitches: number[], velocity = 0.85): void {
+    if (this.disposed || !this.project || pitches.length === 0) return;
+    const track = this.project.synthTracks.find((t) => t.id === trackId);
+    if (!track) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    this.syncTrackBuses(ctx, this.project, false);
+    this.applyFxConfig(ctx, this.project, false);
+
+    const uniquePitches: number[] = [];
+    const seen = new Set<number>();
+    for (let i = 0; i < pitches.length; i++) {
+      const clampedPitch = clamp(Math.round(pitches[i]), 12, 108);
+      if (!seen.has(clampedPitch)) {
+        seen.add(clampedPitch);
+        uniquePitches.push(clampedPitch);
+      }
+    }
+    if (uniquePitches.length === 0) return;
+
+    const polyCompensation =
+      uniquePitches.length > 1 ? Math.min(1, 1 / Math.sqrt(uniquePitches.length * 0.55)) : 1;
+    const scaledVelocity = clamp(clamp(velocity, 0.05, 1.0) * polyCompensation, 0.05, 1.0);
+    const now = ctx.currentTime;
+    const startTime = now + 0.004;
+
+    for (let i = 0; i < uniquePitches.length; i++) {
+      const pitch = uniquePitches[i];
+      const liveKey = `${trackId}:${pitch}`;
+      const existing = this.liveVoices.get(liveKey);
+      if (existing) {
+        this.releaseVoice(existing, now, 0.02);
+        this.liveVoices.delete(liveKey);
+      }
+
+      const voice = this.startSynthVoice(
+        ctx,
+        track,
+        pitch,
+        scaledVelocity,
+        startTime,
+        null,
+        true,
+        liveKey,
+        1.0,
+        false,
+      );
+      if (voice) {
+        this.liveVoices.set(liveKey, voice);
+      }
+    }
+  }
+
+  public releaseChord(trackId: string, pitches: number[]): void {
+    if (pitches.length === 0) return;
+    for (let i = 0; i < pitches.length; i++) {
+      this.releaseLiveNote(trackId, pitches[i]);
+    }
   }
 
   public previewDrum(voice: DrumVoiceId, velocity = 0.9): void {
@@ -503,6 +612,7 @@ export class RealtimeAudioEngine {
 
     this.stop();
     this.onStepChange = null;
+    this.onSectionChange = null;
     this.midiNoteCallback = null;
 
     if (this.midiAccess) {
@@ -545,6 +655,7 @@ export class RealtimeAudioEngine {
 
     this.drumBufferCache.clear();
     this.pulseWaveCache.clear();
+    this.expandedNotesCache.clear();
     this.lastTrackPitch.clear();
     this.noiseBuffer = null;
 
@@ -937,6 +1048,29 @@ export class RealtimeAudioEngine {
     bus.reverbSend?.disconnect();
   }
 
+  private getExpandedTrackNotes(track: SynthTrack, totalSteps: number): MidiNote[] {
+    const cached = this.expandedNotesCache.get(track.id);
+    if (
+      cached &&
+      cached.trackRef === track &&
+      cached.notesRef === track.notes &&
+      cached.arpRef === track.arp &&
+      cached.totalSteps === totalSteps
+    ) {
+      return cached.expanded;
+    }
+
+    const expanded = expandTrackNotes(track, totalSteps);
+    this.expandedNotesCache.set(track.id, {
+      trackRef: track,
+      notesRef: track.notes,
+      arpRef: track.arp,
+      totalSteps,
+      expanded,
+    });
+    return expanded;
+  }
+
   private scheduleAhead(): void {
     if (!this.playing || !this.ctx || !this.project || this.disposed) return;
 
@@ -952,14 +1086,58 @@ export class RealtimeAudioEngine {
       const baseStepSec = 60 / clamp(project.bpm, 40, 240) / 4;
       const swing = clamp(project.swing, 0, 0.5);
 
-      this.scheduleStepContent(this.ctx, project, step, this.nextNoteTime, baseStepSec, totalSteps);
-      this.stepEvents.push({ step, time: this.nextNoteTime });
+      const sections =
+        this.arrangementMode &&
+        Array.isArray(project.arrangement) &&
+        project.arrangement.length > 0
+          ? project.arrangement
+          : null;
+
+      let activeSection: SongSection | null = null;
+      let activeSectionIndex = -1;
+      if (sections) {
+        if (this.currentSectionIndex >= sections.length) {
+          this.currentSectionIndex = 0;
+          this.currentSectionRepeat = 0;
+        }
+        activeSectionIndex = this.currentSectionIndex;
+        activeSection = sections[activeSectionIndex];
+      }
+
+      this.scheduleStepContent(
+        this.ctx,
+        project,
+        step,
+        this.nextNoteTime,
+        baseStepSec,
+        totalSteps,
+        activeSection,
+      );
+      this.stepEvents.push({
+        step,
+        sectionIndex: activeSectionIndex,
+        time: this.nextNoteTime,
+      });
 
       // Apply groove swing to odd 16th steps while preserving exact bar length.
       const stepDuration =
         step % 2 === 0 ? baseStepSec * (1 + swing) : baseStepSec * (1 - swing);
       this.nextNoteTime += Math.max(0.02, stepDuration);
-      this.currentStep = (step + 1) % totalSteps;
+
+      const nextStep = step + 1;
+      if (nextStep >= totalSteps) {
+        this.currentStep = 0;
+        if (sections && activeSection) {
+          const targetRepeats = Math.max(1, Math.round(clamp(activeSection.repeats, 1, 4)));
+          this.currentSectionRepeat += 1;
+          if (this.currentSectionRepeat >= targetRepeats) {
+            this.currentSectionRepeat = 0;
+            this.currentSectionIndex = (this.currentSectionIndex + 1) % sections.length;
+          }
+        }
+      } else {
+        this.currentStep = nextStep;
+      }
     }
   }
 
@@ -970,16 +1148,23 @@ export class RealtimeAudioEngine {
     stepTime: number,
     baseStepSec: number,
     totalSteps: number,
+    activeSection: SongSection | null,
   ): void {
     const anySolo =
       project.synthTracks.some((t) => t.solo) || project.drumTracks.some((t) => t.solo);
+    const filterScale =
+      activeSection?.filterScale !== undefined ? clamp(activeSection.filterScale, 0.4, 1.3) : 1.0;
 
     for (const track of project.synthTracks) {
       const audible = !track.mute && (!anySolo || track.solo);
       if (!audible) continue;
+      if (activeSection && !activeSection.activeSynthTrackIds.includes(track.id)) {
+        continue;
+      }
 
-      for (let i = 0; i < track.notes.length; i++) {
-        const note: MidiNote = track.notes[i];
+      const notes = this.getExpandedTrackNotes(track, totalSteps);
+      for (let i = 0; i < notes.length; i++) {
+        const note: MidiNote = notes[i];
         const wrappedStart = ((note.startStep % totalSteps) + totalSteps) % totalSteps;
         if (wrappedStart >= step && wrappedStart < step + 1) {
           const subOffsetSec = (wrappedStart - step) * baseStepSec;
@@ -993,6 +1178,7 @@ export class RealtimeAudioEngine {
             durationSec,
             false,
             null,
+            filterScale,
           );
         }
       }
@@ -1001,6 +1187,9 @@ export class RealtimeAudioEngine {
     for (const drum of project.drumTracks) {
       const audible = !drum.mute && (!anySolo || drum.solo);
       if (!audible) continue;
+      if (activeSection && !activeSection.activeDrumTrackIds.includes(drum.id)) {
+        continue;
+      }
 
       const stepData = drum.steps[step];
       if (!stepData || !stepData.active) continue;
@@ -1033,12 +1222,21 @@ export class RealtimeAudioEngine {
     if (!this.ctx || !this.playing) return;
     const now = this.ctx.currentTime + 0.006;
     let latestStep: number | null = null;
+    let latestSection: number | null = null;
 
     while (this.stepEvents.length > 0 && this.stepEvents[0].time <= now) {
       const evt = this.stepEvents.shift();
       if (evt) {
         latestStep = evt.step;
+        if (evt.sectionIndex >= 0) {
+          latestSection = evt.sectionIndex;
+        }
       }
+    }
+
+    if (latestSection !== null && latestSection !== this.lastEmittedSectionIndex) {
+      this.lastEmittedSectionIndex = latestSection;
+      this.onSectionChange?.(latestSection);
     }
 
     if (latestStep !== null && latestStep !== this.lastEmittedStep) {
@@ -1136,6 +1334,8 @@ export class RealtimeAudioEngine {
     durationSec: number | null,
     bypassGate: boolean,
     liveKey: string | null,
+    filterScale = 1.0,
+    allowGlide = true,
   ): ActiveVoice | null {
     const bus = this.synthBuses.get(track.id);
     if (!bus) return null;
@@ -1157,8 +1357,8 @@ export class RealtimeAudioEngine {
     const freq2 = midiToFreq(midiPitch + clamp(patch.osc2Semitones, -24, 24));
     const subFreq = midiToFreq(midiPitch - 12);
 
-    const prevPitch = this.lastTrackPitch.get(track.id);
-    const glide = clamp(patch.glide, 0, 0.3);
+    const prevPitch = allowGlide ? this.lastTrackPitch.get(track.id) : undefined;
+    const glide = allowGlide ? clamp(patch.glide, 0, 0.3) : 0;
     const startFreq1 = prevPitch !== undefined && glide > 0.001 ? midiToFreq(prevPitch) : freq1;
     const startFreq2 =
       prevPitch !== undefined && glide > 0.001
@@ -1166,7 +1366,9 @@ export class RealtimeAudioEngine {
         : freq2;
     const startSubFreq =
       prevPitch !== undefined && glide > 0.001 ? midiToFreq(prevPitch - 12) : subFreq;
-    this.lastTrackPitch.set(track.id, midiPitch);
+    if (allowGlide) {
+      this.lastTrackPitch.set(track.id, midiPitch);
+    }
 
     const nodesToDisconnect: AudioNode[] = [];
     const sourcesToStop: Array<OscillatorNode | AudioBufferSourceNode> = [];
@@ -1302,7 +1504,8 @@ export class RealtimeAudioEngine {
     }
 
     // Filter envelope
-    const baseCutoff = clamp(patch.filterCutoff, 60, nyquistSafe);
+    const safeFilterScale = clamp(filterScale, 0.4, 1.3);
+    const baseCutoff = clamp(patch.filterCutoff * safeFilterScale, 60, nyquistSafe);
     const fEnvAmt = clamp(patch.filterEnvAmount, -4000, 8000);
     const peakCutoff = clamp(baseCutoff + fEnvAmt, 40, nyquistSafe);
     const fA = clamp(patch.filterEnv.attack, 0.001, 2.0);

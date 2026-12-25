@@ -19,8 +19,64 @@ const EXIT_OK = 0;
 const EXIT_ERROR = 1;
 const EXIT_USAGE = 2;
 
-const CLI_VERSION = '1.0.0';
+const CLI_VERSION = '2.0.0';
 const MIDI_PPQ = 480;
+
+interface ArrangementSectionSummary {
+  id: string;
+  name: string;
+  repeats: number;
+  bars: number;
+  activeSynthTracks: number;
+  activeDrumTracks: number;
+  filterScale?: number;
+}
+
+interface ArrangementSummary {
+  sectionCount: number;
+  totalLoops: number;
+  totalBars: number;
+  sections: ArrangementSectionSummary[];
+}
+
+function getArrangementSummary(project: SongProject): ArrangementSummary {
+  const patternBars = Math.max(1, Math.round(project.totalSteps / 16));
+  const rawSections = Array.isArray(project.arrangement) ? project.arrangement : [];
+  const sections: ArrangementSectionSummary[] = rawSections.map((section) => {
+    const repeats = Math.max(
+      1,
+      Math.min(4, Math.round(Number.isFinite(section.repeats) ? section.repeats : 1)),
+    );
+    return {
+      id: section.id,
+      name: section.name,
+      repeats,
+      bars: repeats * patternBars,
+      activeSynthTracks: Array.isArray(section.activeSynthTrackIds)
+        ? section.activeSynthTrackIds.length
+        : 0,
+      activeDrumTracks: Array.isArray(section.activeDrumTrackIds)
+        ? section.activeDrumTrackIds.length
+        : 0,
+      ...(section.filterScale !== undefined ? { filterScale: section.filterScale } : {}),
+    };
+  });
+  const totalLoops = sections.reduce((sum, s) => sum + s.repeats, 0);
+  const totalBars = sections.reduce((sum, s) => sum + s.bars, 0);
+  return {
+    sectionCount: sections.length,
+    totalLoops,
+    totalBars,
+    sections,
+  };
+}
+
+function formatArpRate(rateSteps: number): string {
+  if (rateSteps === 1) return '1/16';
+  if (rateSteps === 2) return '1/8';
+  if (rateSteps === 4) return '1/4';
+  return `${rateSteps}st`;
+}
 
 class CliUsageError extends Error {
   constructor(message: string) {
@@ -111,20 +167,23 @@ function formatHelp(): string {
     '  help | --help | -h',
     '      Show this help message.',
     '',
+    '  --version | -v',
+    '      Print the CLI version banner.',
+    '',
     '  presets [--export <presetId> --out <file.pulseweave.json>] [--json]',
     '      List built-in studio songs, or export one as a .pulseweave.json project file.',
     '',
     '  validate <file.pulseweave.json> [--json]',
-    '      Validate project schema, parameter ranges, note bounds, and mix diagnostics.',
+    '      Validate project schema, arrangement sections, parameter ranges, note bounds, and mix diagnostics.',
     '',
     '  inspect <file.pulseweave.json> [--json]',
-    '      Print tempo, swing, scale, track note counts, drum steps, FX rack, and diagnostics.',
+    '      Print tempo, swing, scale, arrangement timeline, synth/drum tracks, FX rack, and diagnostics.',
     '',
-    '  render-wav <file.pulseweave.json> [--out <file.wav>] [--bars <n>] [--rate <44100|48000>] [--bits <16|24>] [--json]',
-    '      Render a project offline to stereo RIFF/WAVE PCM with TPDF dithering and loudness stats.',
+    '  render-wav <file.pulseweave.json> [--out <file.wav>] [--bars <n>] [--arrange] [--rate <44100|48000>] [--bits <16|24>] [--json]',
+    '      Render a project (or full multi-section arrangement with --arrange) offline to stereo RIFF/WAVE PCM.',
     '',
-    '  export-midi <file.pulseweave.json> [--out <file.mid>] [--json]',
-    '      Export a project as a multi-track Standard MIDI File (SMF Type-1, 480 PPQ).',
+    '  export-midi <file.pulseweave.json> [--out <file.mid>] [--arrange] [--json]',
+    '      Export a project (or full multi-section arrangement with --arrange) as multi-track SMF Type-1 MIDI (480 PPQ).',
     '',
     'Exit codes:',
     '  0  Success',
@@ -244,6 +303,7 @@ function handlePresets(args: string[]): number {
 
   const items = PRESETS.map((preset) => {
     const p = preset.project;
+    const arrangement = getArrangementSummary(p);
     return {
       id: preset.id,
       name: preset.name,
@@ -255,6 +315,8 @@ function handlePresets(args: string[]): number {
       totalSteps: p.totalSteps,
       synthTracks: p.synthTracks.length,
       drumTracks: p.drumTracks.length,
+      arrangementSections: arrangement.sectionCount,
+      arrangedBars: arrangement.totalBars,
     };
   });
 
@@ -265,9 +327,13 @@ function handlePresets(args: string[]): number {
 
   process.stdout.write(`Built-in PulseWeave presets (${items.length}):\n\n`);
   for (const item of items) {
+    const arrangeInfo =
+      item.arrangementSections > 0
+        ? `  [${item.arrangementSections} sections / ${item.arrangedBars} arranged bars]`
+        : '';
     process.stdout.write(`  ${item.id}\n`);
     process.stdout.write(
-      `    ${item.name}  [${item.genre}]  ${item.bpm} BPM  ${item.key}  ${item.bars} bars  (${item.synthTracks} synth, ${item.drumTracks} drum)\n`,
+      `    ${item.name}  [${item.genre}]  ${item.bpm} BPM  ${item.key}  ${item.bars} bars${arrangeInfo}  (${item.synthTracks} synth, ${item.drumTracks} drum)\n`,
     );
     process.stdout.write(`    ${item.description}\n\n`);
   }
@@ -345,6 +411,7 @@ function handleInspect(args: string[]): number {
   }
 
   const project = candidate as SongProject;
+  const arrangement = getArrangementSummary(project);
   const synthSummary = project.synthTracks.map((t) => ({
     id: t.id,
     name: t.name,
@@ -359,6 +426,7 @@ function handleInspect(args: string[]): number {
     solo: t.solo,
     delaySend: t.delaySend,
     reverbSend: t.reverbSend,
+    ...(t.arp ? { arp: t.arp } : {}),
   }));
 
   const drumSummary = project.drumTracks.map((t) => {
@@ -394,6 +462,9 @@ function handleInspect(args: string[]): number {
     key: keyLabel,
     totalSteps: project.totalSteps,
     bars: project.totalSteps / 16,
+    arrangementSections: arrangement.sectionCount,
+    arrangedBars: arrangement.totalBars,
+    arrangement,
     totalNotes,
     totalDrumHits,
     synthTracks: synthSummary,
@@ -409,10 +480,16 @@ function handleInspect(args: string[]): number {
     return EXIT_OK;
   }
 
+  const arrangeHeadline =
+    arrangement.sectionCount > 0
+      ? `Arrange: ${arrangement.sectionCount} sections | ${arrangement.totalBars} arranged bars (${arrangement.sections.map((s) => `${s.name} x${s.repeats}`).join(' -> ')})`
+      : `Arrange: 0 sections | 0 arranged bars (pattern loop only: ${project.totalSteps / 16} bars)`;
+
   const lines: string[] = [
     `Project: ${project.name} (${project.id})`,
     `File:    ${resolved}`,
     `Tempo:   ${project.bpm} BPM | Swing: ${(project.swing * 100).toFixed(0)}% | Key: ${keyLabel} | Length: ${project.totalSteps} steps (${project.totalSteps / 16} bars)`,
+    arrangeHeadline,
     '',
     `Synth Tracks (${synthSummary.length}, ${totalNotes} total notes):`,
   ];
@@ -420,8 +497,12 @@ function handleInspect(args: string[]): number {
   for (const t of synthSummary) {
     const flags = [t.mute ? 'M' : '', t.solo ? 'S' : ''].filter(Boolean).join('');
     const flagText = flags ? ` [${flags}]` : '';
+    const arpText =
+      t.arp && t.arp.mode !== 'off'
+        ? ` | arp ${t.arp.mode} ${formatArpRate(t.arp.rateSteps)} ${t.arp.octaves}oct`
+        : '';
     lines.push(
-      `  - ${t.name}${flagText}: ${t.noteCount} notes | ${t.osc1Wave}/${t.osc2Wave} | ${t.filterType} @ ${Math.round(t.filterCutoffHz)} Hz | vol ${t.volume.toFixed(2)} pan ${t.pan.toFixed(2)} | sends D:${t.delaySend.toFixed(2)} R:${t.reverbSend.toFixed(2)}`,
+      `  - ${t.name}${flagText}: ${t.noteCount} notes | ${t.osc1Wave}/${t.osc2Wave} | ${t.filterType} @ ${Math.round(t.filterCutoffHz)} Hz | vol ${t.volume.toFixed(2)} pan ${t.pan.toFixed(2)} | sends D:${t.delaySend.toFixed(2)} R:${t.reverbSend.toFixed(2)}${arpText}`,
     );
   }
 
@@ -433,6 +514,22 @@ function handleInspect(args: string[]): number {
     lines.push(
       `  - ${d.name} (${d.id})${flagText}: ${d.activeSteps}/${d.stepCapacity} steps | tune ${d.tuning.toFixed(2)}x decay ${d.decay.toFixed(2)}x | vol ${d.volume.toFixed(2)} pan ${d.pan.toFixed(2)}`,
     );
+  }
+
+  if (arrangement.sectionCount > 0) {
+    lines.push('');
+    lines.push(
+      `Arrangement Timeline (${arrangement.sectionCount} sections, ${arrangement.totalBars} arranged bars):`,
+    );
+    arrangement.sections.forEach((sec, idx) => {
+      const filterText =
+        sec.filterScale !== undefined ? ` | filter ${sec.filterScale.toFixed(2)}x` : '';
+      const synthLabel = sec.activeSynthTracks === 1 ? 'synth' : 'synths';
+      const drumLabel = sec.activeDrumTracks === 1 ? 'drum' : 'drums';
+      lines.push(
+        `  ${idx + 1}. ${sec.name}: ${sec.repeats}x (${sec.bars} bars) | ${sec.activeSynthTracks} ${synthLabel}, ${sec.activeDrumTracks} ${drumLabel}${filterText}`,
+      );
+    });
   }
 
   const fx = project.fx;
@@ -464,16 +561,17 @@ function handleRenderWav(args: string[]): number {
   const parsed = parseArgs(
     args,
     new Set(['--out', '--bars', '--rate', '--bits']),
-    new Set(['--json']),
+    new Set(['--json', '--arrange']),
   );
   if (parsed.positionals.length !== 1) {
     throw new CliUsageError(
-      'Usage: pulseweave render-wav <file.pulseweave.json> [--out <file.wav>] [--bars <n>] [--rate <44100|48000>] [--bits <16|24>] [--json]',
+      'Usage: pulseweave render-wav <file.pulseweave.json> [--out <file.wav>] [--bars <n>] [--arrange] [--rate <44100|48000>] [--bits <16|24>] [--json]',
     );
   }
 
   const filePath = parsed.positionals[0];
   const jsonMode = getBoolFlag(parsed.flags, '--json');
+  const useArrangement = getBoolFlag(parsed.flags, '--arrange');
   const outPath = getStringFlag(parsed.flags, '--out') ?? deriveOutputPath(filePath, '.wav');
 
   const rateRaw = getStringFlag(parsed.flags, '--rate');
@@ -506,9 +604,23 @@ function handleRenderWav(args: string[]): number {
 
   const { raw } = readJsonFile(filePath);
   const project = deserializeProject(raw);
-  const renderedBars = bars ?? Math.round(project.totalSteps / 16);
+  const patternBars = Math.max(1, Math.round(project.totalSteps / 16));
+  const arrangement = getArrangementSummary(project);
+  const arrangedActive = useArrangement && arrangement.sectionCount > 0;
+  const renderedBars =
+    bars !== undefined ? bars : arrangedActive ? arrangement.totalBars : patternBars;
 
-  const rendered = renderProjectToStereoPcm(project, { sampleRate, bars });
+  const renderOptions: { sampleRate: number; bars?: number; useArrangement?: boolean } = {
+    sampleRate,
+  };
+  if (bars !== undefined) {
+    renderOptions.bars = bars;
+  }
+  if (useArrangement) {
+    renderOptions.useArrangement = true;
+  }
+
+  const rendered = renderProjectToStereoPcm(project, renderOptions);
   const wavBytes = encodeWav(rendered.left, rendered.right, rendered.sampleRate, bitDepth);
   writeOutputFile(outPath, wavBytes);
 
@@ -520,6 +632,8 @@ function handleRenderWav(args: string[]): number {
     bitDepth,
     channels: 2,
     bars: renderedBars,
+    useArrangement,
+    arrangedSections: arrangedActive ? arrangement.sectionCount : 0,
     durationSeconds: Number(rendered.durationSeconds.toFixed(3)),
     peakLinear: Number(rendered.peakLinear.toFixed(5)),
     peakDb: Number(rendered.peakDb.toFixed(2)),
@@ -532,11 +646,15 @@ function handleRenderWav(args: string[]): number {
     return EXIT_OK;
   }
 
+  const lengthLabel = arrangedActive
+    ? `Full Arrangement (${arrangement.sectionCount} sections, ${renderedBars} bars)`
+    : `${renderedBars} bars`;
+
   process.stdout.write(
     [
       `Rendered "${project.name}" -> ${resolvedOut}`,
       `  Format:   RIFF/WAVE Stereo ${bitDepth}-bit PCM @ ${rendered.sampleRate} Hz`,
-      `  Length:   ${renderedBars} bars (${rendered.durationSeconds.toFixed(2)} s)`,
+      `  Length:   ${lengthLabel} (${rendered.durationSeconds.toFixed(2)} s)`,
       `  Loudness: Peak ${rendered.peakDb.toFixed(2)} dB (${rendered.peakLinear.toFixed(4)}) | RMS ${rendered.rmsDb.toFixed(2)} dB`,
       `  Size:     ${formatBytes(wavBytes.byteLength)}`,
     ].join('\n') + '\n',
@@ -545,28 +663,56 @@ function handleRenderWav(args: string[]): number {
 }
 
 function handleExportMidi(args: string[]): number {
-  const parsed = parseArgs(args, new Set(['--out']), new Set(['--json']));
+  const parsed = parseArgs(args, new Set(['--out']), new Set(['--json', '--arrange']));
   if (parsed.positionals.length !== 1) {
     throw new CliUsageError(
-      'Usage: pulseweave export-midi <file.pulseweave.json> [--out <file.mid>] [--json]',
+      'Usage: pulseweave export-midi <file.pulseweave.json> [--out <file.mid>] [--arrange] [--json]',
     );
   }
 
   const filePath = parsed.positionals[0];
   const jsonMode = getBoolFlag(parsed.flags, '--json');
+  const useArrangement = getBoolFlag(parsed.flags, '--arrange');
   const outPath = getStringFlag(parsed.flags, '--out') ?? deriveOutputPath(filePath, '.mid');
 
   const { raw } = readJsonFile(filePath);
   const project = deserializeProject(raw);
-  const midiBytes = exportProjectToMidi(project);
+  const patternBars = Math.max(1, Math.round(project.totalSteps / 16));
+  const arrangement = getArrangementSummary(project);
+  const arrangedActive = useArrangement && arrangement.sectionCount > 0;
+  const exportedBars = arrangedActive ? arrangement.totalBars : patternBars;
+
+  const midiBytes = useArrangement
+    ? exportProjectToMidi(project, { useArrangement: true })
+    : exportProjectToMidi(project);
   writeOutputFile(outPath, midiBytes);
 
   const resolvedOut = path.resolve(outPath);
-  const noteCount = project.synthTracks.reduce((sum, t) => sum + t.notes.length, 0);
-  const drumHits = project.drumTracks.reduce(
-    (sum, t) => sum + t.steps.filter((s) => s.active).length,
-    0,
-  );
+  let noteCount = 0;
+  let drumHits = 0;
+  if (arrangedActive && project.arrangement) {
+    for (const section of project.arrangement) {
+      const repeats = Math.max(1, Math.min(4, Math.round(section.repeats || 1)));
+      const activeSynthSet = new Set(section.activeSynthTrackIds);
+      const activeDrumSet = new Set(section.activeDrumTrackIds);
+      for (const t of project.synthTracks) {
+        if (activeSynthSet.has(t.id)) {
+          noteCount += t.notes.length * repeats;
+        }
+      }
+      for (const d of project.drumTracks) {
+        if (activeDrumSet.has(d.id)) {
+          drumHits += d.steps.slice(0, project.totalSteps).filter((s) => s.active).length * repeats;
+        }
+      }
+    }
+  } else {
+    noteCount = project.synthTracks.reduce((sum, t) => sum + t.notes.length, 0);
+    drumHits = project.drumTracks.reduce(
+      (sum, t) => sum + t.steps.filter((s) => s.active).length,
+      0,
+    );
+  }
   const trackCount = 1 + project.synthTracks.length + 1;
 
   if (jsonMode) {
@@ -577,6 +723,9 @@ function handleExportMidi(args: string[]): number {
       ppq: MIDI_PPQ,
       bpm: project.bpm,
       tracks: trackCount,
+      bars: exportedBars,
+      useArrangement,
+      arrangedSections: arrangedActive ? arrangement.sectionCount : 0,
       synthNotes: noteCount,
       drumHits,
       bytes: midiBytes.byteLength,
@@ -584,10 +733,15 @@ function handleExportMidi(args: string[]): number {
     return EXIT_OK;
   }
 
+  const lengthLabel = arrangedActive
+    ? `Full Arrangement (${arrangement.sectionCount} sections, ${exportedBars} bars)`
+    : `${exportedBars} bars`;
+
   process.stdout.write(
     [
       `Exported MIDI for "${project.name}" -> ${resolvedOut}`,
       `  Format: SMF Type-1 | ${MIDI_PPQ} PPQ | ${project.bpm} BPM | ${trackCount} tracks`,
+      `  Length: ${lengthLabel}`,
       `  Events: ${noteCount} synth notes, ${drumHits} drum hits (GM ch. 10)`,
       `  Size:   ${formatBytes(midiBytes.byteLength)}`,
     ].join('\n') + '\n',
@@ -607,6 +761,10 @@ function main(argv: string[]): number {
     case '--help':
     case '-h':
       process.stdout.write(`${formatHelp()}\n`);
+      return EXIT_OK;
+    case '--version':
+    case '-v':
+      process.stdout.write(`PulseWeave CLI v${CLI_VERSION}\n`);
       return EXIT_OK;
     case 'presets':
       return handlePresets(rest);

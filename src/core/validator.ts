@@ -1,5 +1,6 @@
 import { SCALE_INTERVALS } from './theory';
 import type {
+  ArpMode,
   DrumVoiceId,
   FilterType,
   LfoTarget,
@@ -20,6 +21,7 @@ const VALID_FILTER_TYPES = new Set<FilterType>(['lowpass', 'highpass', 'bandpass
 const VALID_LFO_TARGETS = new Set<LfoTarget>(['none', 'cutoff', 'pitch', 'amp']);
 const VALID_DRUM_VOICES = new Set<DrumVoiceId>(['kick', 'snare', 'hihat', 'clap']);
 const VALID_SCALES = new Set<ScaleName>(Object.keys(SCALE_INTERVALS) as ScaleName[]);
+const VALID_ARP_MODES = new Set<ArpMode>(['off', 'up', 'down', 'upDown', 'random']);
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -53,10 +55,10 @@ export function validateProject(project: SongProject): ValidationDiagnostic[] {
     return [{ severity: 'error', message: 'Project must be a valid object.' }];
   }
 
-  if (project.version !== 1) {
+  if (project.version !== 1 && project.version !== 2) {
     diagnostics.push({
       severity: 'error',
-      message: `Unsupported project version: ${String(project.version)} (expected 1).`,
+      message: `Unsupported project version: ${String(project.version)} (expected 1 or 2).`,
       path: 'version',
     });
   }
@@ -98,6 +100,7 @@ export function validateProject(project: SongProject): ValidationDiagnostic[] {
     });
   }
 
+  const synthTrackIds = new Set<string>();
   if (!Array.isArray(project.synthTracks)) {
     diagnostics.push({
       severity: 'error',
@@ -105,7 +108,6 @@ export function validateProject(project: SongProject): ValidationDiagnostic[] {
       path: 'synthTracks',
     });
   } else {
-    const trackIds = new Set<string>();
     let totalNotes = 0;
 
     project.synthTracks.forEach((track, idx) => {
@@ -116,20 +118,56 @@ export function validateProject(project: SongProject): ValidationDiagnostic[] {
       }
       if (typeof track.id !== 'string' || track.id.trim().length === 0) {
         diagnostics.push({ severity: 'error', message: 'Track id is required.', path: `${base}.id` });
-      } else if (trackIds.has(track.id)) {
+      } else if (synthTrackIds.has(track.id)) {
         diagnostics.push({
           severity: 'error',
           message: `Duplicate synth track id: ${track.id}.`,
           path: `${base}.id`,
         });
       } else {
-        trackIds.add(track.id);
+        synthTrackIds.add(track.id);
       }
 
       checkRange(diagnostics, track.volume, 0, 1.2, `${base}.volume`, 'Track volume');
       checkRange(diagnostics, track.pan, -1, 1, `${base}.pan`, 'Track pan');
       checkRange(diagnostics, track.delaySend, 0, 1, `${base}.delaySend`, 'Delay send');
       checkRange(diagnostics, track.reverbSend, 0, 1, `${base}.reverbSend`, 'Reverb send');
+
+      if (track.arp !== undefined) {
+        const arpBase = `${base}.arp`;
+        if (!track.arp || typeof track.arp !== 'object' || Array.isArray(track.arp)) {
+          diagnostics.push({
+            severity: 'error',
+            message: 'Track arp config must be an object.',
+            path: arpBase,
+          });
+        } else {
+          if (!VALID_ARP_MODES.has(track.arp.mode)) {
+            diagnostics.push({
+              severity: 'error',
+              message: `Invalid arp mode: ${String(track.arp.mode)}.`,
+              path: `${arpBase}.mode`,
+            });
+          }
+          checkRange(diagnostics, track.arp.rateSteps, 1, 8, `${arpBase}.rateSteps`, 'Arp rate steps');
+          if (isFiniteNumber(track.arp.rateSteps) && !Number.isInteger(track.arp.rateSteps)) {
+            diagnostics.push({
+              severity: 'error',
+              message: `Arp rate steps (${track.arp.rateSteps}) must be an integer.`,
+              path: `${arpBase}.rateSteps`,
+            });
+          }
+          checkRange(diagnostics, track.arp.octaves, 1, 3, `${arpBase}.octaves`, 'Arp octaves');
+          if (isFiniteNumber(track.arp.octaves) && !Number.isInteger(track.arp.octaves)) {
+            diagnostics.push({
+              severity: 'error',
+              message: `Arp octaves (${track.arp.octaves}) must be an integer.`,
+              path: `${arpBase}.octaves`,
+            });
+          }
+          checkRange(diagnostics, track.arp.gate, 0.2, 1.0, `${arpBase}.gate`, 'Arp gate');
+        }
+      }
 
       const patch = track.patch;
       if (!patch || typeof patch !== 'object') {
@@ -392,6 +430,121 @@ export function validateProject(project: SongProject): ValidationDiagnostic[] {
         severity: 'warning',
         message: 'High master volume without limiter may clip peaks.',
         path: 'fx.masterVolume',
+      });
+    }
+  }
+
+  if (project.arrangement !== undefined) {
+    if (!Array.isArray(project.arrangement)) {
+      diagnostics.push({
+        severity: 'error',
+        message: 'arrangement must be an array.',
+        path: 'arrangement',
+      });
+    } else {
+      const sectionIds = new Set<string>();
+      project.arrangement.forEach((section, idx) => {
+        const base = `arrangement[${idx}]`;
+        if (!section || typeof section !== 'object' || Array.isArray(section)) {
+          diagnostics.push({
+            severity: 'error',
+            message: 'Invalid arrangement section entry.',
+            path: base,
+          });
+          return;
+        }
+        if (typeof section.id !== 'string' || section.id.trim().length === 0) {
+          diagnostics.push({
+            severity: 'error',
+            message: 'Section id must be a non-empty string.',
+            path: `${base}.id`,
+          });
+        } else if (sectionIds.has(section.id)) {
+          diagnostics.push({
+            severity: 'error',
+            message: `Duplicate arrangement section id: ${section.id}.`,
+            path: `${base}.id`,
+          });
+        } else {
+          sectionIds.add(section.id);
+        }
+
+        if (typeof section.name !== 'string' || section.name.trim().length === 0) {
+          diagnostics.push({
+            severity: 'error',
+            message: 'Section name must be a non-empty string.',
+            path: `${base}.name`,
+          });
+        }
+        if (typeof section.color !== 'string' || section.color.trim().length === 0) {
+          diagnostics.push({
+            severity: 'error',
+            message: 'Section color must be a non-empty string.',
+            path: `${base}.color`,
+          });
+        }
+
+        checkRange(diagnostics, section.repeats, 1, 4, `${base}.repeats`, 'Section repeats');
+        if (isFiniteNumber(section.repeats) && !Number.isInteger(section.repeats)) {
+          diagnostics.push({
+            severity: 'error',
+            message: `Section repeats (${section.repeats}) must be an integer.`,
+            path: `${base}.repeats`,
+          });
+        }
+
+        if (!Array.isArray(section.activeSynthTrackIds)) {
+          diagnostics.push({
+            severity: 'error',
+            message: 'activeSynthTrackIds must be an array.',
+            path: `${base}.activeSynthTrackIds`,
+          });
+        } else {
+          section.activeSynthTrackIds.forEach((trackId, tIdx) => {
+            if (typeof trackId !== 'string' || trackId.trim().length === 0) {
+              diagnostics.push({
+                severity: 'error',
+                message: 'Active synth track id must be a non-empty string.',
+                path: `${base}.activeSynthTrackIds[${tIdx}]`,
+              });
+            } else if (synthTrackIds.size > 0 && !synthTrackIds.has(trackId)) {
+              diagnostics.push({
+                severity: 'warning',
+                message: `Section "${section.name}" references unknown synth track id "${trackId}".`,
+                path: `${base}.activeSynthTrackIds[${tIdx}]`,
+              });
+            }
+          });
+        }
+
+        if (!Array.isArray(section.activeDrumTrackIds)) {
+          diagnostics.push({
+            severity: 'error',
+            message: 'activeDrumTrackIds must be an array.',
+            path: `${base}.activeDrumTrackIds`,
+          });
+        } else {
+          section.activeDrumTrackIds.forEach((drumId, dIdx) => {
+            if (!VALID_DRUM_VOICES.has(drumId)) {
+              diagnostics.push({
+                severity: 'error',
+                message: `Invalid drum voice id in arrangement: ${String(drumId)}.`,
+                path: `${base}.activeDrumTrackIds[${dIdx}]`,
+              });
+            }
+          });
+        }
+
+        if (section.filterScale !== undefined) {
+          checkRange(
+            diagnostics,
+            section.filterScale,
+            0.4,
+            1.3,
+            `${base}.filterScale`,
+            'Section filterScale',
+          );
+        }
       });
     }
   }

@@ -13,10 +13,11 @@ interface ShortcutGroup {
 
 const GROUPS: ShortcutGroup[] = [
   {
-    title: 'Transport & Studio',
+    title: 'Transport & Studio Views',
     items: [
       { keys: ['Space'], action: 'Play / Stop transport' },
-      { keys: ['1', '2', '3'], action: 'Switch Sequencer / Synth Rack / Mixer' },
+      { keys: ['1 – 5'], action: 'Sequencer / Arrange / Synth / Mixer / 3D Stage' },
+      { keys: ['C'], action: 'Toggle Diatonic Chord Pad dock' },
       { keys: ['?'], action: 'Toggle shortcuts panel' },
       { keys: ['Esc'], action: 'Close active dialog' },
     ],
@@ -30,17 +31,18 @@ const GROUPS: ShortcutGroup[] = [
     ],
   },
   {
-    title: 'Live Synth Keyboard',
+    title: 'Live Synth & Chord Pads',
     items: [
       { keys: ['A – K'], action: 'Play white keys (C to C+1)' },
       { keys: ['W E T Y U'], action: 'Play black keys (sharps / flats)' },
       { keys: ['Z / X'], action: 'Octave down / Octave up' },
+      { keys: ['Hold Pad'], action: 'Audition live diatonic chord or Stamp to track' },
     ],
   },
   {
     title: 'Sequencer & Hardware Knobs',
     items: [
-      { keys: ['Click'], action: 'Toggle piano note or drum pad' },
+      { keys: ['Click'], action: 'Toggle piano note, drum pad, or stem matrix' },
       { keys: ['Drag Edge'], action: 'Resize note duration in Piano Roll' },
       { keys: ['Shift', 'Click'], action: 'Accent drum pad velocity (100%)' },
       { keys: ['Drag', 'Shift'], action: 'Fine-tune rotary knob or slider' },

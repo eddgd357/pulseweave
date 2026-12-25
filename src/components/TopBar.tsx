@@ -8,6 +8,8 @@ import {
   Download,
   HelpCircle,
   ChevronDown,
+  Grid2x2,
+  Layers,
 } from 'lucide-react';
 import type { SongPreset } from '@/core/types';
 
@@ -22,6 +24,9 @@ interface TopBarProps {
   totalSteps: number;
   canUndo: boolean;
   canRedo: boolean;
+  arrangementMode: boolean;
+  activeSectionName?: string;
+  chordPadOpen: boolean;
   onLoadPreset: (id: string) => void;
   onTogglePlay: () => void;
   onBpmChange: (bpm: number) => void;
@@ -31,6 +36,8 @@ interface TopBarProps {
   onShare: () => void;
   onOpenExport: () => void;
   onOpenShortcuts: () => void;
+  onToggleChordPad: () => void;
+  onOpenArrange: () => void;
 }
 
 interface ScrubFieldProps {
@@ -131,6 +138,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   totalSteps,
   canUndo,
   canRedo,
+  arrangementMode,
+  activeSectionName,
+  chordPadOpen,
   onLoadPreset,
   onTogglePlay,
   onBpmChange,
@@ -140,6 +150,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onShare,
   onOpenExport,
   onOpenShortcuts,
+  onToggleChordPad,
+  onOpenArrange,
 }) => {
   const safeStep = ((currentStep % Math.max(16, totalSteps)) + Math.max(16, totalSteps)) % Math.max(16, totalSteps);
   const bar = Math.floor(safeStep / 16) + 1;
@@ -180,8 +192,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="text-sm font-bold tracking-[0.04em] text-slate-100">
               Pulse<span className="text-sky-400">Weave</span>
             </span>
-            <span className="hidden sm:inline rounded border border-slate-700/70 bg-[#151b28] px-1 py-[1px] font-mono text-[8.5px] font-semibold text-slate-400">
-              v1.0.0
+            <span className="hidden sm:inline rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-[1px] font-mono text-[8.5px] font-semibold text-sky-300">
+              v2.0.0
             </span>
           </div>
         </div>
@@ -198,7 +210,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 onLoadPreset(e.target.value);
               }
             }}
-            className="h-8 max-w-[230px] appearance-none rounded-md border border-slate-700/80 bg-[#121724] pl-2.5 pr-7 text-xs font-medium text-slate-200 outline-none transition-colors hover:border-sky-400/50 focus:border-sky-400/70 cursor-pointer truncate"
+            className="h-8 max-w-[185px] xl:max-w-[225px] appearance-none rounded-md border border-slate-700/80 bg-[#121724] pl-2.5 pr-7 text-xs font-medium text-slate-200 outline-none transition-colors hover:border-sky-400/50 focus:border-sky-400/70 cursor-pointer truncate"
           >
             {activePresetId === null && (
               <option value="__custom__">{projectName} (Custom)</option>
@@ -211,6 +223,24 @@ export const TopBar: React.FC<TopBarProps> = ({
           </select>
           <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-slate-400" />
         </div>
+
+        {/* Full Song Arrangement Badge Indicator */}
+        {arrangementMode && (
+          <button
+            type="button"
+            onClick={onOpenArrange}
+            title="Full Song Arrangement mode active — click to open Arrangement Timeline"
+            className="hidden md:flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-emerald-400/55 bg-emerald-500/15 px-2 font-mono text-[10px] font-semibold text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.18)] transition-colors hover:bg-emerald-500/25 cursor-pointer"
+          >
+            <Layers className="h-3 w-3 text-emerald-300" />
+            <span>SONG</span>
+            {activeSectionName && (
+              <span className="max-w-[78px] truncate text-emerald-100/90">
+                · {activeSectionName}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* Center: Transport & LED Clock & BPM/Swing */}
@@ -301,12 +331,27 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          onClick={onToggleChordPad}
+          aria-pressed={chordPadOpen}
+          title="Toggle Diatonic Chord Pad Panel (C)"
+          className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-all cursor-pointer ${
+            chordPadOpen
+              ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.22)]'
+              : 'border-slate-700/80 bg-[#131926] text-slate-200 hover:border-sky-400/50 hover:text-sky-200'
+          }`}
+        >
+          <Grid2x2 className={`h-3.5 w-3.5 ${chordPadOpen ? 'text-sky-300' : 'text-sky-400/80'}`} />
+          <span className="hidden lg:inline">Chord Pad</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onShare}
           title="Copy shareable project URL"
           className="flex h-8 items-center gap-1.5 rounded-md border border-slate-700/80 bg-[#131926] px-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-violet-400/50 hover:text-violet-200 cursor-pointer"
         >
           <Share2 className="h-3.5 w-3.5 text-violet-400" />
-          <span className="hidden lg:inline">Share</span>
+          <span className="hidden xl:inline">Share</span>
         </button>
 
         <button

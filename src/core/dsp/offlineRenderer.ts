@@ -1,5 +1,13 @@
+import { expandTrackNotes } from '../arpeggiator';
 import { midiToFreq } from '../theory';
-import type { DrumTrack, RenderResult, SongProject, SynthTrack } from '../types';
+import type {
+  DrumTrack,
+  DrumVoiceId,
+  RenderResult,
+  SongProject,
+  SongSection,
+  SynthTrack,
+} from '../types';
 import { synthesizeDrumHit } from './drums';
 import {
   SchroederReverb,
@@ -79,6 +87,16 @@ interface ScheduledDrumHit {
   reverbSend: number;
 }
 
+interface ArrangementSegment {
+  startStep: number;
+  endStep: number;
+  startSample: number;
+  endSample: number;
+  activeSynthTrackIds: ReadonlySet<string>;
+  activeDrumTrackIds: ReadonlySet<DrumVoiceId>;
+  filterScale: number;
+}
+
 function renderSupersawFromPhases(
   phases: Float64Array,
   baseDt: number,
@@ -104,6 +122,7 @@ function createVoice(
   track: SynthTrack,
   lastFreq: number | null,
   age: number,
+  initialFilterScale = 1,
 ): SynthVoice {
   const targetFreq = midiToFreq(clamp(pitch, 12, 120));
   const glideSeconds = clamp(track.patch.glide, 0, 0.3);
@@ -120,7 +139,9 @@ function createVoice(
   const filter = new BiquadFilter();
   filter.setParams(
     track.patch.filterType,
-    track.patch.filterCutoff,
+    initialFilterScale === 1
+      ? track.patch.filterCutoff
+      : track.patch.filterCutoff * initialFilterScale,
     track.patch.filterResonance,
     sampleRate,
   );
@@ -145,6 +166,60 @@ function createVoice(
   };
 }
 
+function buildArrangementTimeline(
+  arrangement: SongSection[],
+  projectTotalSteps: number,
+  requestedSteps: number | null,
+  secondsPerStep: number,
+  swing: number,
+  sampleRate: number,
+): { segments: ArrangementSegment[]; totalSteps: number; patternEndSample: number } {
+  const naturalTotalSteps = arrangement.reduce((sum, sec) => {
+    const repeats = Math.round(clamp(sec.repeats, 1, 4));
+    return sum + repeats * projectTotalSteps;
+  }, 0);
+
+  const targetSteps =
+    requestedSteps !== null ? Math.max(16, requestedSteps) : Math.max(16, naturalTotalSteps);
+  const patternEndSample = Math.max(1, Math.round(targetSteps * secondsPerStep * sampleRate));
+
+  const segments: ArrangementSegment[] = [];
+  let cursorStep = 0;
+  let secIdx = 0;
+
+  while (cursorStep < targetSteps) {
+    const section = arrangement[secIdx % arrangement.length];
+    const repeats = Math.round(clamp(section.repeats, 1, 4));
+    const segSteps = repeats * projectTotalSteps;
+    const startStep = cursorStep;
+    const endStep = Math.min(targetSteps, startStep + segSteps);
+    const startSample = Math.max(
+      0,
+      Math.round(stepToSeconds(startStep, secondsPerStep, swing) * sampleRate),
+    );
+    const endSample = Math.min(
+      patternEndSample,
+      Math.max(startSample, Math.round(stepToSeconds(endStep, secondsPerStep, swing) * sampleRate)),
+    );
+
+    segments.push({
+      startStep,
+      endStep,
+      startSample,
+      endSample,
+      activeSynthTrackIds: new Set(section.activeSynthTrackIds),
+      activeDrumTrackIds: new Set(section.activeDrumTrackIds),
+      filterScale:
+        section.filterScale !== undefined ? clamp(section.filterScale, 0.4, 1.3) : 1.0,
+    });
+
+    cursorStep = endStep;
+    secIdx += 1;
+  }
+
+  return { segments, totalSteps: targetSteps, patternEndSample };
+}
+
 function buildSynthSchedule(
   track: SynthTrack,
   projectTotalSteps: number,
@@ -153,35 +228,75 @@ function buildSynthSchedule(
   swing: number,
   sampleRate: number,
   patternEndSample: number,
+  segments: ArrangementSegment[] | null,
 ): ScheduledNote[] {
   const events: ScheduledNote[] = [];
   const patternLength = Math.max(16, projectTotalSteps);
-  const loops = Math.ceil(renderSteps / patternLength);
+  const expandedNotes = expandTrackNotes(track, patternLength);
+  if (expandedNotes.length === 0) {
+    return events;
+  }
 
-  for (let loop = 0; loop < loops; loop += 1) {
-    const stepOffset = loop * patternLength;
-    for (const note of track.notes) {
-      if (note.startStep < 0 || note.startStep >= patternLength || note.durationSteps <= 0) {
+  if (segments) {
+    for (const seg of segments) {
+      if (!seg.activeSynthTrackIds.has(track.id)) {
         continue;
       }
-      const absStartStep = stepOffset + note.startStep;
-      if (absStartStep >= renderSteps) {
-        continue;
-      }
-      const absEndStep = Math.min(renderSteps, absStartStep + note.durationSteps);
-      const startSample = Math.max(
-        0,
-        Math.round(stepToSeconds(absStartStep, secondsPerStep, swing) * sampleRate),
-      );
-      const rawEnd = Math.round(stepToSeconds(absEndStep, secondsPerStep, swing) * sampleRate);
-      const endSample = Math.min(patternEndSample, Math.max(startSample + 16, rawEnd));
+      const segLoops = Math.ceil((seg.endStep - seg.startStep) / patternLength);
+      for (let loop = 0; loop < segLoops; loop += 1) {
+        const stepOffset = seg.startStep + loop * patternLength;
+        for (const note of expandedNotes) {
+          if (note.startStep < 0 || note.startStep >= patternLength || note.durationSteps <= 0) {
+            continue;
+          }
+          const absStartStep = stepOffset + note.startStep;
+          if (absStartStep >= seg.endStep || absStartStep >= renderSteps) {
+            continue;
+          }
+          const absEndStep = Math.min(seg.endStep, renderSteps, absStartStep + note.durationSteps);
+          const startSample = Math.max(
+            0,
+            Math.round(stepToSeconds(absStartStep, secondsPerStep, swing) * sampleRate),
+          );
+          const rawEnd = Math.round(stepToSeconds(absEndStep, secondsPerStep, swing) * sampleRate);
+          const endSample = Math.min(patternEndSample, Math.max(startSample + 16, rawEnd));
 
-      events.push({
-        startSample,
-        endSample,
-        pitch: note.pitch,
-        velocity: note.velocity,
-      });
+          events.push({
+            startSample,
+            endSample,
+            pitch: note.pitch,
+            velocity: note.velocity,
+          });
+        }
+      }
+    }
+  } else {
+    const loops = Math.ceil(renderSteps / patternLength);
+    for (let loop = 0; loop < loops; loop += 1) {
+      const stepOffset = loop * patternLength;
+      for (const note of expandedNotes) {
+        if (note.startStep < 0 || note.startStep >= patternLength || note.durationSteps <= 0) {
+          continue;
+        }
+        const absStartStep = stepOffset + note.startStep;
+        if (absStartStep >= renderSteps) {
+          continue;
+        }
+        const absEndStep = Math.min(renderSteps, absStartStep + note.durationSteps);
+        const startSample = Math.max(
+          0,
+          Math.round(stepToSeconds(absStartStep, secondsPerStep, swing) * sampleRate),
+        );
+        const rawEnd = Math.round(stepToSeconds(absEndStep, secondsPerStep, swing) * sampleRate);
+        const endSample = Math.min(patternEndSample, Math.max(startSample + 16, rawEnd));
+
+        events.push({
+          startSample,
+          endSample,
+          pitch: note.pitch,
+          velocity: note.velocity,
+        });
+      }
     }
   }
 
@@ -197,6 +312,7 @@ function buildDrumSchedule(
   secondsPerStep: number,
   swing: number,
   sampleRate: number,
+  segments: ArrangementSegment[] | null,
 ): ScheduledDrumHit[] {
   const hits: ScheduledDrumHit[] = [];
   const patternLength = Math.max(16, projectTotalSteps);
@@ -218,11 +334,10 @@ function buildDrumSchedule(
     const volume = clamp(track.volume, 0, 1.2);
     const reverbSend = drumReverbSends[track.id];
 
-    for (let step = 0; step < renderSteps; step += 1) {
-      const localStep = step % patternLength;
+    const pushDrumStep = (step: number, localStep: number): void => {
       const stepData = track.steps[localStep];
       if (!stepData || !stepData.active) {
-        continue;
+        return;
       }
 
       const vel = clamp(stepData.velocity, 0.1, 1.0);
@@ -239,6 +354,22 @@ function buildDrumSchedule(
         Math.round(stepToSeconds(step, secondsPerStep, swing) * sampleRate),
       );
       hits.push({ startSample, buffer, panL, panR, volume, reverbSend });
+    };
+
+    if (segments) {
+      for (const seg of segments) {
+        if (!seg.activeDrumTrackIds.has(track.id)) {
+          continue;
+        }
+        const segEnd = Math.min(seg.endStep, renderSteps);
+        for (let step = seg.startStep; step < segEnd; step += 1) {
+          pushDrumStep(step, (step - seg.startStep) % patternLength);
+        }
+      }
+    } else {
+      for (let step = 0; step < renderSteps; step += 1) {
+        pushDrumStep(step, step % patternLength);
+      }
     }
   }
 
@@ -251,20 +382,46 @@ function buildDrumSchedule(
  */
 export function renderProjectToStereoPcm(
   project: SongProject,
-  options?: { sampleRate?: number; bars?: number },
+  options?: { sampleRate?: number; bars?: number; useArrangement?: boolean },
 ): RenderResult {
   const sampleRate = clamp(Math.round(options?.sampleRate ?? 44100), 8000, 192000);
   const bpm = clamp(project.bpm, 40, 240);
   const swing = clamp(project.swing, 0, 0.5);
   const secondsPerStep = 60 / bpm / 4;
   const projectTotalSteps = Math.max(16, Math.round(project.totalSteps / 16) * 16);
-  const renderSteps =
+
+  const hasArrangement = Boolean(
+    options?.useArrangement &&
+      Array.isArray(project.arrangement) &&
+      project.arrangement.length > 0,
+  );
+  const requestedBarsSteps =
     options?.bars !== undefined && Number.isFinite(options.bars)
       ? Math.max(16, Math.round(options.bars * 16))
-      : projectTotalSteps;
+      : null;
 
-  const patternDuration = renderSteps * secondsPerStep;
-  const patternEndSample = Math.max(1, Math.round(patternDuration * sampleRate));
+  let segments: ArrangementSegment[] | null = null;
+  let renderSteps: number;
+  let patternEndSample: number;
+
+  if (hasArrangement && project.arrangement) {
+    const timeline = buildArrangementTimeline(
+      project.arrangement,
+      projectTotalSteps,
+      requestedBarsSteps,
+      secondsPerStep,
+      swing,
+      sampleRate,
+    );
+    segments = timeline.segments;
+    renderSteps = timeline.totalSteps;
+    patternEndSample = timeline.patternEndSample;
+  } else {
+    renderSteps = requestedBarsSteps ?? projectTotalSteps;
+    const patternDuration = renderSteps * secondsPerStep;
+    patternEndSample = Math.max(1, Math.round(patternDuration * sampleRate));
+  }
+
   const tailSeconds = project.fx.reverbEnabled || project.fx.delayEnabled ? 0.9 : 0.25;
   const numSamples = Math.max(1, patternEndSample + Math.round(tailSeconds * sampleRate));
 
@@ -297,6 +454,7 @@ export function renderProjectToStereoPcm(
       swing,
       sampleRate,
       patternEndSample,
+      segments,
     );
     if (schedule.length === 0) {
       continue;
@@ -328,8 +486,21 @@ export function renderProjectToStereoPcm(
     let eventIdx = 0;
     let voiceCounter = 0;
     let lastFreq: number | null = null;
+    const useFilterScale = segments !== null && segments.length > 0;
+    let segCursor = 0;
+    let smoothedFilterScale = segments && segments.length > 0 ? segments[0].filterScale : 1;
+    const filterScaleAlpha = 1 - Math.exp(-CONTROL_INTERVAL / (sampleRate * 0.04));
 
     for (let i = 0; i < numSamples; i += 1) {
+      if (useFilterScale && segments) {
+        while (segCursor + 1 < segments.length && i >= segments[segCursor + 1].startSample) {
+          segCursor += 1;
+        }
+        if (voices.length === 0) {
+          smoothedFilterScale = segments[segCursor].filterScale;
+        }
+      }
+
       while (eventIdx < schedule.length && schedule[eventIdx].startSample <= i) {
         const note = schedule[eventIdx];
         eventIdx += 1;
@@ -354,6 +525,7 @@ export function renderProjectToStereoPcm(
           track,
           lastFreq,
           voiceCounter,
+          useFilterScale ? smoothedFilterScale : 1,
         );
         voiceCounter += 1;
         lastFreq = voice.targetFreq;
@@ -366,6 +538,10 @@ export function renderProjectToStereoPcm(
 
       let trackSample = 0;
       const updateFilter = (i & (CONTROL_INTERVAL - 1)) === 0;
+      if (updateFilter && useFilterScale && segments) {
+        const targetScale = segments[segCursor].filterScale;
+        smoothedFilterScale += (targetScale - smoothedFilterScale) * filterScaleAlpha;
+      }
 
       for (let v = voices.length - 1; v >= 0; v -= 1) {
         const voice = voices[v];
@@ -428,7 +604,9 @@ export function renderProjectToStereoPcm(
 
         if (updateFilter) {
           const lfoCut = patch.lfoTarget === 'cutoff' ? lfoRaw * lfoDepth * 2600 : 0;
-          const cutoff = patch.filterCutoff + filtEnv * filterEnvAmt + lfoCut;
+          const cutoff = useFilterScale
+            ? (patch.filterCutoff + filtEnv * filterEnvAmt) * smoothedFilterScale + lfoCut
+            : patch.filterCutoff + filtEnv * filterEnvAmt + lfoCut;
           voice.filter.setParams(patch.filterType, cutoff, patch.filterResonance, sampleRate);
         }
 
@@ -465,6 +643,7 @@ export function renderProjectToStereoPcm(
     secondsPerStep,
     swing,
     sampleRate,
+    segments,
   );
   for (const hit of drumHits) {
     const end = Math.min(numSamples, hit.startSample + hit.buffer.length);

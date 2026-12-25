@@ -18,6 +18,32 @@ export type ScaleName =
 
 export type DrumVoiceId = 'kick' | 'snare' | 'hihat' | 'clap';
 
+export type ArpMode = 'off' | 'up' | 'down' | 'upDown' | 'random';
+
+export type StageVisualTheme = 'cyberGrid' | 'auroraTunnel' | 'prismPulse';
+
+export interface ArpConfig {
+  mode: ArpMode;
+  /** Step spacing per arpeggiated hit (1 = 1/16, 2 = 1/8, 4 = 1/4) */
+  rateSteps: number;
+  /** Octave span (1..3) */
+  octaves: number;
+  /** Gate length fraction (0.2..1.0) */
+  gate: number;
+}
+
+export interface SongSection {
+  id: string;
+  name: string;
+  color: string;
+  /** Number of pattern loops (bars = loops * (totalSteps/16), 1..4 loops) */
+  repeats: number;
+  activeSynthTrackIds: string[];
+  activeDrumTrackIds: DrumVoiceId[];
+  /** Optional brightness multiplier for section dynamics (0.4..1.3) */
+  filterScale?: number;
+}
+
 export interface AdsrConfig {
   /** Attack time in seconds (0.001..2.0) */
   attack: number;
@@ -93,6 +119,8 @@ export interface SynthTrack {
   delaySend: number;
   /** Send level to algorithmic reverb bus (0..1) */
   reverbSend: number;
+  /** Optional real-time / offline algorithmic arpeggiator */
+  arp?: ArpConfig;
 }
 
 export interface DrumStep {
@@ -153,7 +181,7 @@ export interface FxRackConfig {
 }
 
 export interface SongProject {
-  version: 1;
+  version: 1 | 2;
   id: string;
   name: string;
   description?: string;
@@ -169,6 +197,8 @@ export interface SongProject {
   synthTracks: SynthTrack[];
   drumTracks: DrumTrack[];
   fx: FxRackConfig;
+  /** Optional multi-section song arrangement timeline (Intro / Verse / Chorus / Drop / Outro) */
+  arrangement?: SongSection[];
 }
 
 export interface SongPreset {
