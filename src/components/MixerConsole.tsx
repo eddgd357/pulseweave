@@ -44,7 +44,7 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({
   const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
 
   return (
-    <div className="relative flex flex-1 min-h-[140px] w-full flex-col items-center justify-center py-2">
+    <div className="relative flex flex-1 min-h-[140px] w-full flex-col items-center justify-center py-2 select-none">
       {/* Recessed track rail */}
       <div className="relative h-full w-3 rounded-full bg-[#06080d] border border-slate-800/90 shadow-inner">
         {/* Tick marks */}

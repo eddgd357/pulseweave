@@ -225,7 +225,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       <div
         ref={scrollRef}
         onScroll={syncVelocityScroll}
-        className="relative flex-1 min-h-[160px] overflow-auto bg-[#080a0f]"
+        className="relative flex-1 min-h-[160px] overflow-auto bg-[#080a0f] select-none"
       >
         <div className="relative" style={{ width: KEY_W + gridW }}>
           {/* Sticky Step Ruler Header */}
@@ -427,7 +427,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       </div>
 
       {/* Compact Velocity Lane Underneath */}
-      <div className="flex h-[54px] shrink-0 border-t border-slate-800/90 bg-[#0a0d14]">
+      <div className="flex h-[54px] shrink-0 border-t border-slate-800/90 bg-[#0a0d14] select-none">
         <div
           className="flex shrink-0 flex-col items-center justify-center border-r border-slate-800/90 bg-[#0d111a] font-mono text-[8.5px] uppercase tracking-[0.08em] text-slate-500"
           style={{ width: KEY_W }}

@@ -109,8 +109,7 @@ export const PianoKeyboard: React.FC<PianoKeyboardProps> = ({
   const activeLabel =
     activeNotes.length > 0
       ? activeNotes
-          .slice()
-          .sort((a, b) => a - b)
+          .toSorted((a, b) => a - b)
           .slice(0, 4)
           .map(formatMidi)
           .join(' ')

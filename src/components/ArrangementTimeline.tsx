@@ -225,7 +225,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         value={section.name}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => onUpdateSection(section.id, { name: e.target.value })}
-                        className="w-full min-w-0 truncate rounded bg-transparent px-1 py-0.5 text-xs font-semibold text-slate-100 outline-none focus:bg-slate-800/70 focus:ring-1 focus:ring-sky-400/50"
+                        className="w-full min-w-0 truncate rounded bg-transparent px-1 py-0.5 text-xs font-semibold text-slate-100 focus:bg-slate-800/70"
                       />
                     </div>
 
@@ -264,6 +264,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       <button
                         type="button"
                         title="Decrease bars"
+                        aria-label={`Decrease bars for ${section.name}`}
                         disabled={section.repeats <= 1}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -271,7 +272,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         }}
                         className="flex h-4 w-4 items-center justify-center rounded text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
                       >
-                        <Minus className="h-2.5 w-2.5" />
+                        <Minus className="h-2.5 w-2.5" aria-hidden="true" />
                       </button>
                       <span className="px-1 font-mono text-[10px] font-semibold text-slate-200 tabular-nums">
                         {sectionBars} {sectionBars === 1 ? 'bar' : 'bars'}
@@ -279,6 +280,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       <button
                         type="button"
                         title="Increase bars"
+                        aria-label={`Increase bars for ${section.name}`}
                         disabled={section.repeats >= 4}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -286,7 +288,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         }}
                         className="flex h-4 w-4 items-center justify-center rounded text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
                       >
-                        <Plus className="h-2.5 w-2.5" />
+                        <Plus className="h-2.5 w-2.5" aria-hidden="true" />
                       </button>
                     </div>
 

@@ -509,6 +509,7 @@ export const SynthRack: React.FC<SynthRackProps> = ({
                 </span>
                 <input
                   type="range"
+                  aria-label="Portamento Glide"
                   min={0}
                   max={0.3}
                   step={0.005}

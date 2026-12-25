@@ -78,7 +78,7 @@ function stepToTick(step: number, swing: number): number {
 }
 
 function encodeTrackChunk(events: MidiEvent[]): number[] {
-  const sorted = [...events].sort((a, b) => a.tick - b.tick || a.order - b.order);
+  const sorted = events.toSorted((a, b) => a.tick - b.tick || a.order - b.order);
   const data: number[] = [];
   let prevTick = 0;
 

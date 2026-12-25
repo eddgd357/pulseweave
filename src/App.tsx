@@ -42,7 +42,12 @@ const EMPTY_ANALYSIS: AudioAnalysisData = {
   rightPeak: 0,
 };
 
-const TABS: Array<{ id: StudioTab; label: string; hint: string; Icon: React.FC<{ className?: string }> }> = [
+const TABS: Array<{
+  id: StudioTab;
+  label: string;
+  hint: string;
+  Icon: React.FC<{ className?: string; 'aria-hidden'?: boolean }>;
+}> = [
   { id: 'sequencer', label: 'Sequencer', hint: '1', Icon: LayoutGrid },
   { id: 'arrange', label: 'Arrange', hint: '2', Icon: Layers },
   { id: 'synth', label: 'Synth Rack', hint: '3', Icon: RadioTower },
@@ -112,6 +117,7 @@ export const App: React.FC = () => {
 
   const engineRef = useRef<RealtimeAudioEngine | null>(null);
   const heldKeysRef = useRef<Map<string, number>>(new Map());
+  const navButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const selectedTrack =
     project.synthTracks.find((t) => t.id === selectedTrackId) ?? project.synthTracks[0];
   const selectedTrackRef = useRef(selectedTrack);
@@ -397,14 +403,30 @@ export const App: React.FC = () => {
         className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-slate-800/85 bg-[#0a0e16] px-3"
       >
         <div className="flex items-center gap-1 overflow-x-auto">
-          {TABS.map(({ id, label, hint, Icon }) => {
+          {TABS.map(({ id, label, hint, Icon }, idx) => {
             const active = activeTab === id;
             const isStageTab = id === 'stage';
             return (
               <button
                 key={id}
+                ref={(el) => {
+                  navButtonRefs.current[idx] = el;
+                }}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(id)}
+                onKeyDown={(e) => {
+                  let nextIdx: number | null = null;
+                  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
+                  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
+                  else if (e.key === 'Home') nextIdx = 0;
+                  else if (e.key === 'End') nextIdx = TABS.length - 1;
+                  if (nextIdx !== null) {
+                    e.preventDefault();
+                    setActiveTab(TABS[nextIdx].id);
+                    navButtonRefs.current[nextIdx]?.focus();
+                  }
+                }}
                 className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-all cursor-pointer ${
                   active
                     ? isStageTab
@@ -414,12 +436,16 @@ export const App: React.FC = () => {
                 }`}
               >
                 <Icon
+                  aria-hidden
                   className={`h-3.5 w-3.5 ${
                     active ? (isStageTab ? 'text-violet-300' : 'text-sky-400') : 'text-slate-500'
                   }`}
                 />
                 <span>{label}</span>
-                <kbd className="ml-0.5 hidden sm:inline rounded bg-slate-800/90 px-1 py-[1px] font-mono text-[8.5px] text-slate-400">
+                <kbd
+                  aria-hidden="true"
+                  className="ml-0.5 hidden sm:inline rounded bg-slate-800/90 px-1 py-[1px] font-mono text-[8.5px] text-slate-400"
+                >
                   {hint}
                 </kbd>
               </button>

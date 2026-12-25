@@ -103,7 +103,7 @@ function buildOrderedSequence(
     return pool;
   }
   if (mode === 'down') {
-    return [...pool].reverse();
+    return pool.toReversed();
   }
   // 'upDown': ascend then descend without duplicating the outer turning points.
   if (pool.length === 2) {

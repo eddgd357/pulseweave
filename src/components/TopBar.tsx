@@ -108,15 +108,23 @@ const ScrubField: React.FC<ScrubFieldProps> = ({
       {editing ? (
         <input
           type="text"
+          aria-label={label}
           autoFocus
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => commit(draft)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') commit(draft);
-            if (e.key === 'Escape') setEditing(false);
+            if (e.key === 'Enter') {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              commit(draft);
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setEditing(false);
+            }
           }}
-          className="w-10 bg-transparent text-right font-mono text-xs font-bold text-sky-300 outline-none"
+          className="w-10 rounded-sm bg-transparent text-right font-mono text-xs font-bold text-sky-300"
         />
       ) : (
         <span className="min-w-[34px] text-right font-mono text-xs font-bold text-slate-100 tabular-nums">
@@ -165,7 +173,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           {/* Geometric Waveform-Prism SVG Logo */}
           <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-sky-400/35 bg-gradient-to-br from-sky-500/20 via-indigo-500/15 to-violet-500/20 shadow-[0_0_16px_rgba(56,189,248,0.2)]">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <defs>
                 <linearGradient id="pwLogoGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
                   <stop offset="0%" stopColor="#38bdf8" />
@@ -210,7 +218,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 onLoadPreset(e.target.value);
               }
             }}
-            className="h-8 max-w-[185px] xl:max-w-[225px] appearance-none rounded-md border border-slate-700/80 bg-[#121724] pl-2.5 pr-7 text-xs font-medium text-slate-200 outline-none transition-colors hover:border-sky-400/50 focus:border-sky-400/70 cursor-pointer truncate"
+            className="h-8 max-w-[185px] xl:max-w-[225px] appearance-none rounded-md border border-slate-700/80 bg-[#121724] pl-2.5 pr-7 text-xs font-medium text-slate-200 transition-colors hover:border-sky-400/50 focus:border-sky-400/70 cursor-pointer truncate"
           >
             {activePresetId === null && (
               <option value="__custom__">{projectName} (Custom)</option>
@@ -221,7 +229,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               </option>
             ))}
           </select>
-          <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-slate-400" />
+          <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
         </div>
 
         {/* Full Song Arrangement Badge Indicator */}
@@ -232,7 +240,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Full Song Arrangement mode active — click to open Arrangement Timeline"
             className="hidden md:flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-emerald-400/55 bg-emerald-500/15 px-2 font-mono text-[10px] font-semibold text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.18)] transition-colors hover:bg-emerald-500/25 cursor-pointer"
           >
-            <Layers className="h-3 w-3 text-emerald-300" />
+            <Layers className="h-3 w-3 text-emerald-300" aria-hidden="true" />
             <span>SONG</span>
             {activeSectionName && (
               <span className="max-w-[78px] truncate text-emerald-100/90">
@@ -248,6 +256,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onTogglePlay}
+          aria-pressed={isPlaying}
           title={isPlaying ? 'Stop playback (Space)' : 'Start playback (Space)'}
           className={`flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-all cursor-pointer ${
             isPlaying
@@ -257,12 +266,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           {isPlaying ? (
             <>
-              <Square className="h-3 w-3 fill-current" />
+              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
               <span>Stop</span>
             </>
           ) : (
             <>
-              <Play className="h-3 w-3 fill-current" />
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
               <span>Play</span>
             </>
           )}
@@ -315,7 +324,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-label="Undo"
             className="flex h-7 w-7 items-center justify-center rounded text-slate-300 transition-colors hover:bg-slate-800 hover:text-white disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
           >
-            <Undo2 className="h-3.5 w-3.5" />
+            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -325,7 +334,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-label="Redo"
             className="flex h-7 w-7 items-center justify-center rounded text-slate-300 transition-colors hover:bg-slate-800 hover:text-white disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
           >
-            <Redo2 className="h-3.5 w-3.5" />
+            <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
 
@@ -333,6 +342,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           onClick={onToggleChordPad}
           aria-pressed={chordPadOpen}
+          aria-label="Chord Pad"
           title="Toggle Diatonic Chord Pad Panel (C)"
           className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-all cursor-pointer ${
             chordPadOpen
@@ -340,17 +350,18 @@ export const TopBar: React.FC<TopBarProps> = ({
               : 'border-slate-700/80 bg-[#131926] text-slate-200 hover:border-sky-400/50 hover:text-sky-200'
           }`}
         >
-          <Grid2x2 className={`h-3.5 w-3.5 ${chordPadOpen ? 'text-sky-300' : 'text-sky-400/80'}`} />
+          <Grid2x2 className={`h-3.5 w-3.5 ${chordPadOpen ? 'text-sky-300' : 'text-sky-400/80'}`} aria-hidden="true" />
           <span className="hidden lg:inline">Chord Pad</span>
         </button>
 
         <button
           type="button"
           onClick={onShare}
+          aria-label="Share project URL"
           title="Copy shareable project URL"
           className="flex h-8 items-center gap-1.5 rounded-md border border-slate-700/80 bg-[#131926] px-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-violet-400/50 hover:text-violet-200 cursor-pointer"
         >
-          <Share2 className="h-3.5 w-3.5 text-violet-400" />
+          <Share2 className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
           <span className="hidden xl:inline">Share</span>
         </button>
 
@@ -360,7 +371,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           title="Export WAV / MIDI / Project JSON (Ctrl+E)"
           className="flex h-8 items-center gap-1.5 rounded-md border border-sky-400/60 bg-gradient-to-b from-sky-500/25 to-sky-600/15 px-3 text-xs font-semibold text-sky-100 shadow-[0_0_16px_rgba(56,189,248,0.16)] transition-all hover:from-sky-500/35 hover:border-sky-300/80 cursor-pointer"
         >
-          <Download className="h-3.5 w-3.5 text-sky-300" />
+          <Download className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
           <span>Export</span>
         </button>
 
@@ -371,7 +382,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           aria-label="Keyboard Shortcuts"
           className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-700/80 bg-[#131926] text-slate-300 transition-colors hover:border-slate-500 hover:text-white cursor-pointer"
         >
-          <HelpCircle className="h-3.5 w-3.5" />
+          <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
     </header>

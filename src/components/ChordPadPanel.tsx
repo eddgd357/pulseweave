@@ -229,7 +229,7 @@ export const ChordPadPanel: React.FC<ChordPadPanelProps> = ({
                       }
                     : undefined
                 }
-                className={`group relative flex h-12 flex-col items-center justify-center rounded-lg border px-1.5 transition-all cursor-pointer outline-none ${
+                className={`group relative flex h-12 flex-col items-center justify-center rounded-lg border px-1.5 transition-all cursor-pointer ${
                   active
                     ? 'scale-[0.98] text-white'
                     : 'border-slate-700/75 bg-[#0f1624]/85 text-slate-200 hover:border-slate-500/80 hover:bg-[#152033]/90'

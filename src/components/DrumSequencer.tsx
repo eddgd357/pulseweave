@@ -176,7 +176,7 @@ export const DrumSequencer: React.FC<DrumSequencerProps> = ({
                 </div>
 
                 {/* 32 tactile drum pads */}
-                <div className="grid flex-1 gap-[3px]" style={{ gridTemplateColumns: 'repeat(32, minmax(0, 1fr))' }}>
+                <div className="grid flex-1 gap-[3px] select-none" style={{ gridTemplateColumns: 'repeat(32, minmax(0, 1fr))' }}>
                   {Array.from({ length: DISPLAY_STEPS }).map((_, stepIdx) => {
                     const stepData = track.steps[stepIdx];
                     const active = stepData?.active ?? false;

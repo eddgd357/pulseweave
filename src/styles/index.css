@@ -18,10 +18,15 @@
 
 :root {
   color-scheme: dark;
+  accent-color: #38bdf8;
   --bg-studio: #080a0f;
   --bg-module: #0e121b;
   --bg-surface: #151b28;
   --border-subtle: rgba(148, 163, 184, 0.12);
+  --focus-ring: #7dd3fc;
+  --scrollbar-thumb: #64748b;
+  --scrollbar-track: #0c1018;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 html,
@@ -35,54 +40,259 @@ body,
   font-family: var(--font-sans);
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+::selection {
+  background: rgba(56, 189, 248, 0.32);
+  color: #f8fafc;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
-  border-radius: 9999px;
+@media (forced-colors: active) {
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.38);
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+  }
 }
 
 /* Tactile dark hardware range sliders */
 input[type="range"].pw-slider {
+  --pw-slider-track-size: 4px;
+  --pw-slider-thumb-size: 12px;
+  --pw-slider-track-color: rgba(148, 163, 184, 0.35);
+  --pw-slider-fill-color: #38bdf8;
   -webkit-appearance: none;
   appearance: none;
-  height: 4px;
-  background: rgba(148, 163, 184, 0.2);
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
   border-radius: 9999px;
-  outline: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].pw-slider:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* WebKit / Blink track & thumb */
+input[type="range"].pw-slider::-webkit-slider-runnable-track {
+  height: var(--pw-slider-track-size);
+  border: 0;
+  border-radius: 9999px;
+  background: var(--pw-slider-track-color);
 }
 
 input[type="range"].pw-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 11px;
-  height: 11px;
+  width: var(--pw-slider-thumb-size);
+  height: var(--pw-slider-thumb-size);
+  margin-top: calc((var(--pw-slider-track-size) - var(--pw-slider-thumb-size)) / 2);
   border-radius: 9999px;
-  background: #38bdf8;
+  background: var(--pw-slider-fill-color);
   border: 2px solid #080a0f;
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.6);
   cursor: pointer;
 }
 
-input[type="range"].pw-slider::-moz-range-thumb {
-  width: 11px;
-  height: 11px;
+/* Firefox track, active fill & thumb */
+input[type="range"].pw-slider::-moz-range-track {
+  height: var(--pw-slider-track-size);
+  border: 0;
   border-radius: 9999px;
-  background: #38bdf8;
+  background: var(--pw-slider-track-color);
+}
+
+input[type="range"].pw-slider::-moz-range-progress {
+  height: var(--pw-slider-track-size);
+  border-radius: 9999px;
+  background: var(--pw-slider-fill-color);
+}
+
+input[type="range"].pw-slider::-moz-range-thumb {
+  width: var(--pw-slider-thumb-size);
+  height: var(--pw-slider-thumb-size);
+  border-radius: 9999px;
+  background: var(--pw-slider-fill-color);
   border: 2px solid #080a0f;
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.6);
   cursor: pointer;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  input[type="range"].pw-slider::-webkit-slider-thumb {
+    transition: transform 120ms ease-out;
+  }
+
+  input[type="range"].pw-slider:hover::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+
+  input[type="range"].pw-slider::-moz-range-thumb {
+    transition: transform 120ms ease-out;
+  }
+
+  input[type="range"].pw-slider:hover::-moz-range-thumb {
+    transform: scale(1.15);
+  }
+}
+
+@layer components {
+  /* Native top-layer modal dialogs */
+  dialog.mwg-dialog {
+    margin: auto;
+    padding: 0;
+    width: min(var(--mwg-dialog-width, 36rem), calc(100vw - 2rem));
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100dvh - 2rem);
+    background-color: var(--bg-module);
+    color: inherit;
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 180ms;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.mwg-dialog {
+      transform: scale(0.96);
+    }
+  }
+
+  dialog.mwg-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    opacity: 1;
+
+    @starting-style {
+      opacity: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(1);
+
+      @starting-style {
+        transform: scale(0.96);
+      }
+    }
+  }
+
+  dialog.mwg-dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog.mwg-dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background-color: rgb(0 0 0 / 0);
+    backdrop-filter: blur(0px);
+    transition-property: background-color, backdrop-filter, display, overlay;
+    transition-duration: 180ms;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+  }
+
+  dialog.mwg-dialog[open]::backdrop {
+    background-color: rgb(3 6 12 / 0.74);
+    backdrop-filter: blur(4px);
+
+    @starting-style {
+      background-color: rgb(0 0 0 / 0);
+      backdrop-filter: blur(0px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    dialog.mwg-dialog,
+    dialog.mwg-dialog::backdrop {
+      transition-duration: 80ms;
+    }
+  }
+
+  /* Native top-layer toast notification region */
+  .mwg-toast-region[popover] {
+    inset: auto 1rem 5.25rem auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+    pointer-events: none;
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 160ms;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .mwg-toast-region[popover] {
+      transform: translateY(6px);
+    }
+  }
+
+  .mwg-toast-region[popover]:popover-open {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    opacity: 1;
+
+    @starting-style {
+      opacity: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      transform: translateY(0);
+
+      @starting-style {
+        transform: translateY(6px);
+      }
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mwg-toast-region[popover] {
+      transition-duration: 60ms;
+    }
+  }
 }
 
 /* Subtle anodized aluminum dot panel texture */
