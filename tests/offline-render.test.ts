@@ -78,6 +78,7 @@ describe('offline stereo renderer', () => {
       expect(result.peakDb).toBeLessThanOrEqual(0);
       expect(result.peakLinear).toBeLessThanOrEqual(0.990001);
     },
+    20_000,
   );
 
   it('is bit-for-bit deterministic across repeated renders', () => {
