@@ -9,7 +9,7 @@ Arrange full multi-section songs in the browser with a zero-jitter Web Audio eng
 
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.0%20Flagship-6366f1.svg)](CHANGELOG.md)
-[![CI](https://img.shields.io/github/actions/workflow/status/<owner>/pulseweave/ci.yml?branch=main&label=CI)](https://github.com/<owner>/pulseweave/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/eddgd357/pulseweave/ci.yml?branch=main&label=CI)](https://github.com/eddgd357/pulseweave/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/node-22%20%7C%2024-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Zero-Dep DSP & CLI](https://img.shields.io/badge/DSP%20%26%20CLI-0%20runtime%20deps-0ea5e9.svg)](#headless-cli)
@@ -139,7 +139,7 @@ Read the full mathematical and systems breakdown in [docs/ARCHITECTURE.md](docs/
 ### Install & Launch Studio
 
 ```bash
-git clone https://github.com/<owner>/pulseweave.git
+git clone https://github.com/eddgd357/pulseweave.git
 cd pulseweave
 pnpm install
 pnpm dev

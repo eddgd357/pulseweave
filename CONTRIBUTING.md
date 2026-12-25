@@ -12,7 +12,7 @@ Thank you for your interest in improving PulseWeave! Whether you are refining a 
 ### Install and Run
 
 ```bash
-git clone https://github.com/<owner>/pulseweave.git
+git clone https://github.com/eddgd357/pulseweave.git
 cd pulseweave
 pnpm install
 pnpm dev
@@ -69,7 +69,7 @@ pnpm build
 
 ## Reporting Bugs and Requesting Features
 
-- Check existing issues at `https://github.com/<owner>/pulseweave/issues` before opening a new one.
+- Check existing issues at `https://github.com/eddgd357/pulseweave/issues` before opening a new one.
 - Use the Bug Report or Feature Request template so maintainers have reproducible details from the start.
 - For security-sensitive findings, follow [SECURITY.md](SECURITY.md) instead of filing a public issue.
 

@@ -33,7 +33,7 @@ Please **do not** open a public GitHub issue for security vulnerabilities.
 
 Instead, report potential issues privately through GitHub Security Advisories at:
 
-`https://github.com/<owner>/pulseweave/security/advisories/new`
+`https://github.com/eddgd357/pulseweave/security/advisories/new`
 
 When reporting, please include:
 
