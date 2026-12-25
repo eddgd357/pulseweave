@@ -75,4 +75,4 @@ pnpm build
 
 ## License
 
-By contributing to PulseWeave, you agree that your contributions will be licensed under the [MIT License](LICENSE).
+By contributing to PulseWeave, you agree that your contributions will be licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).

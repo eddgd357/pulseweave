@@ -7,7 +7,7 @@
 **v2.0.0 Flagship Edition — A local-first modular synthesizer, multi-section piano roll DAW, real-time 3D WebGL2 concert stage, and headless WAV/MIDI DSP studio written in pure TypeScript.**  
 Arrange full multi-section songs in the browser with a zero-jitter Web Audio engine and audio-reactive GPU stage, then validate, inspect, and bounce bit-for-bit reproducible WAV audio or multi-track MIDI from a zero-dependency Node.js CLI.
 
-[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.0%20Flagship-6366f1.svg)](CHANGELOG.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/eddgd357/pulseweave/ci.yml?branch=main&label=CI)](https://github.com/eddgd357/pulseweave/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/node-22%20%7C%2024-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
@@ -332,5 +332,5 @@ pnpm typecheck && pnpm build:cli && pnpm test && pnpm build
 
 ## License
 
-PulseWeave is released under the [MIT License](LICENSE).  
+PulseWeave is released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (source-available: MIT-style permissive rights for everyone except Anthropic, PBC and its affiliates).  
 Copyright © 2026 PulseWeave Contributors.
