@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { renderProjectToStereoPcm } from '@/core/dsp/offlineRenderer';
 import { getPresetById, PRESETS } from '@/core/presets';
 import type { SongProject } from '@/core/types';
@@ -40,6 +40,9 @@ function measureHighFreqEnergy(left: Float32Array, right: Float32Array): number 
 }
 
 describe('offline stereo renderer', () => {
+  // Yield the event loop between synchronous CPU-bound DSP renders so Vitest worker RPC stays responsive on CI runners.
+  afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
   it('covers all 12 built-in studio presets', () => {
     expect(PRESETS).toHaveLength(12);
   });
