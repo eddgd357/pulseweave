@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-cli/
+coverage/
+*.local
+*.wav
+*.mid
+.DS_Store
+Thumbs.db
+*.log
+.vscode/*
+!.vscode/extensions.json
+.env
+.env.*

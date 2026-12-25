@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@theme {
+  --color-chassis-950: #06080c;
+  --color-chassis-900: #080a0f;
+  --color-chassis-850: #0c1018;
+  --color-chassis-800: #111622;
+  --color-chassis-750: #161d2d;
+  --color-chassis-700: #1d263a;
+  --color-accent-cyan: #38bdf8;
+  --color-accent-violet: #a78bfa;
+  --color-accent-amber: #fbbf24;
+  --color-accent-emerald: #34d399;
+  --color-accent-rose: #fb7185;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-studio: #080a0f;
+  --bg-module: #0e121b;
+  --bg-surface: #151b28;
+  --border-subtle: rgba(148, 163, 184, 0.12);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-studio);
+  font-family: var(--font-sans);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.38);
+}
+
+/* Tactile dark hardware range sliders */
+input[type="range"].pw-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 9999px;
+  outline: none;
+}
+
+input[type="range"].pw-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #38bdf8;
+  border: 2px solid #080a0f;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55);
+  cursor: pointer;
+}
+
+input[type="range"].pw-slider::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #38bdf8;
+  border: 2px solid #080a0f;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55);
+  cursor: pointer;
+}
+
+/* Subtle anodized aluminum dot panel texture */
+.pw-panel-grid {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
